@@ -20,6 +20,16 @@ The demo uses [course clip 7](https://drive.google.com/file/d/1nLGUVN9DxxVrC6ZrM
 
 The program saves an overlay MP4 and a command CSV in `output/` by default. It writes one row per frame with `time` in seconds, a zero-based `frame` number, and `wheel` and `speed` percentages. The CSV uses source timestamps when available. The exported overlay video uses the source's reported average frame rate.
 
+## Preview the physical car camera
+
+Power on the car and join its Wi-Fi network from the laptop. Start the overlay with the camera address documented in the [course starter project](https://github.com/naomital/my-car-control/tree/master).
+
+```powershell
+.\.venv\Scripts\python.exe overlay.py --live
+```
+
+Pass an RTSP address after `--live` if your car uses a different one. Press Q or Escape to quit, or add `--seconds 10` for a timed check. The live preview displays steering and speed suggestions while leaving the car stationary. A trace can appear on objects outside the track. Check that the yellow line follows the actual center dashes on a straight and a turn before using these values for driving.
+
 ## Simulator review
 
 | Option | Fit for this project |

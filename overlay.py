@@ -11,6 +11,7 @@ import numpy as np
 
 
 ANALYSIS_WIDTH = 424
+DEFAULT_CAMERA_URL = "rtsp://172.16.11.1/live/ch00_1"
 
 
 def find_dashes(frame):
@@ -189,14 +190,71 @@ def process_video(source, destination, preview):
             cv2.destroyAllWindows()
 
 
+def open_live_camera(url):
+    capture = cv2.VideoCapture(
+        url,
+        cv2.CAP_FFMPEG,
+        [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3500],
+    )
+    if not capture.isOpened():
+        capture.release()
+        raise ValueError("Could not open the live camera. Check the car's Wi-Fi and camera address.")
+    return capture
+
+
+def preview_live(url, seconds):
+    """Preview camera frames and suggested commands without controlling the car."""
+    capture = open_live_camera(url)
+    window = "Live FPV overlay (preview only)"
+    controller = Controller()
+    first_frame = None
+    frames = 0
+    tracked = 0
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                raise ValueError("The live camera stopped sending frames.")
+            if first_frame is None:
+                first_frame = perf_counter()
+                print(f"Live camera connected at {frame.shape[1]} x {frame.shape[0]}. Press Q to close.")
+            path, wheel, speed = controller.update(frame)
+            annotate(frame, path, wheel, speed)
+            frames += 1
+            tracked += bool(path)
+            cv2.imshow(window, frame)
+            if cv2.waitKey(1) & 0xFF in (27, ord("q")):
+                break
+            if cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+                break
+            if seconds is not None and perf_counter() - first_frame >= seconds:
+                break
+        elapsed = perf_counter() - first_frame
+        print(f"Previewed {frames} live frames in {elapsed:.2f} seconds. Lane detected in {tracked} frames.")
+    finally:
+        capture.release()
+        cv2.destroyAllWindows()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("video", type=Path, help="Path to a first-person RC video")
-    parser.add_argument("--out", type=Path, default=Path("output"), help="Output folder")
-    parser.add_argument("--preview", action="store_true", help="Play the overlay at video speed. Press Q to stop.")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("video", nargs="?", type=Path, help="Path to a first-person RC video")
+    source.add_argument("--live", nargs="?", const=DEFAULT_CAMERA_URL, metavar="URL",
+                        help="Preview the live RC camera. Defaults to the course car's RTSP address.")
+    parser.add_argument("--seconds", type=float, help="Stop a live preview after this many seconds")
+    parser.add_argument("--out", type=Path, default=Path("output"), help="Output folder for a recorded video")
+    parser.add_argument("--preview", action="store_true", help="Play a recorded video at its original pace")
     args = parser.parse_args()
+    if args.seconds is not None and (
+        args.live is None or not math.isfinite(args.seconds) or args.seconds <= 0
+    ):
+        parser.error("--seconds requires --live and a finite positive duration.")
     try:
-        process_video(args.video, args.out, args.preview)
+        if args.live is not None:
+            preview_live(args.live, args.seconds)
+        else:
+            process_video(args.video, args.out, args.preview)
     except (OSError, ValueError, cv2.error) as error:
         parser.exit(1, f"{error}\n")
 
