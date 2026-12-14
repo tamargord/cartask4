@@ -19,3 +19,35 @@ py -m venv .venv
 The demo uses [course clip 7](https://drive.google.com/file/d/1nLGUVN9DxxVrC6ZrM-OFJNbcCj3yrsXI/view). If the clip is missing from your checkout, download it and save it as `output/practice-fpv.mp4`, or pass the path to any compatible FPV clip. Press Q or Escape to stop the preview. Omit `--preview` to process as fast as possible without opening a window.
 
 The program saves an overlay MP4 and a command CSV in `output/` by default. It writes one row per frame with `time` in seconds, a zero-based `frame` number, and `wheel` and `speed` percentages. The CSV uses source timestamps when available. The exported overlay video uses the source's reported average frame rate.
+
+## Simulator review
+
+| Option | Fit for this project |
+| --- | --- |
+| [Donkey Simulator](https://docs.donkeycar.com/guide/simulator/) | Provides an onboard camera and steering and throttle controls. Recreating the course markings would require a matching simulator scene. |
+| [Webots](https://cyberbotics.com/doc/guide/sensors) | Offers configurable cameras and [vehicle steering APIs](https://cyberbotics.com/doc/automobile/car-and-driver-libraries). It would require a separate installation and a custom world and car model. |
+| [F1TENTH Gym](https://f1tenth-gym.readthedocs.io/en/stable/) | Offers detailed racing dynamics. Its [standard observation](https://f1tenth-gym.readthedocs.io/en/v1.0.0/api/obv.html) uses LiDAR scans, so an FPV renderer would still be needed. |
+
+The repository uses a small OpenCV simulator so the track markings, camera placement, and command mapping can be adjusted with the existing Python dependencies. It recreates the light practice surface, dark center dashes and lane edges, and low camera viewpoint. It uses a pinhole camera and a kinematic bicycle model with bounded acceleration and steering rate. The simulated dimensions and response are estimates. The model omits camera latency, motion blur, tire slip, and classroom obstacles.
+
+## Run a simulated race
+
+```powershell
+.\.venv\Scripts\python.exe simulator.py --preview
+.\.venv\Scripts\python.exe simulator.py --track compact --reverse --out output/simulation-compact
+```
+
+Each race runs for 60 simulated seconds or until the car leaves the lane. Omit `--preview` for an unattended run. The preview plays at 25 fps and closes when the run finishes. Press Q or Escape to stop early.
+
+The same `Controller` used for recorded footage receives only the simulated FPV image. Its wheel and speed commands update the car before the next camera frame is rendered. The simulator separately uses the pose to count full laps and to check the car's bounding circle against the lane edges at 100 Hz. A lap qualifies when the car completes the whole circuit in under 60 seconds with no earlier lane exit.
+
+Each run writes the raw FPV recording, overlay recording, frame-by-frame commands, and benchmark results to its output folder. The default folder is `output/simulation`. The JSON reports cumulative lap crossings, the minimum conservative clearance between the car and a lane edge, and the number of frames where the controller reported lane loss.
+
+## Recorded benchmark
+
+| Course | First lap | Laps in 60 seconds | Minimum clearance |
+| --- | ---: | ---: | ---: |
+| Practice, forward | 15.72 s | 3 | 14.69 cm |
+| Compact, reverse direction | 12.16 s | 5 | 11.39 cm |
+
+Both simulation runs stayed in the lane for the full minute. Each run recorded 1,500 frames and issued one command per frame. Replaying the original practice footage after the detector adjustment produced a path on 853 of 899 frames. That count measures detector output. It does not measure the accuracy of each trace.

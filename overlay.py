@@ -25,7 +25,9 @@ def find_dashes(frame):
     dashes = []
     for label in range(1, count):
         x, y, w, h, area = boxes[label]
-        if not (5 <= area <= 780 and w <= 74 and h <= 48 and area >= 0.31 * w * h):
+        near_camera = y + top + h / 2 > height * 0.79
+        max_area, max_height = (1500, 63) if near_camera else (780, 48)
+        if not (5 <= area <= max_area and w <= 74 and h <= max_height and area >= 0.31 * w * h):
             continue
         if max(w, h) > 8 * min(w, h) or x == 0 or x + w == road.shape[1]:
             continue
@@ -62,7 +64,7 @@ def trace_center(dashes, height, previous):
                 previous_x, previous_y, _ = path[-2]
                 length = math.hypot(x - previous_x, y - previous_y)
                 heading = ((x - previous_x) / length, (y - previous_y) / length)
-            max_distance = min(90, 20 + 1.05 * (y - 0.55 * height))
+            max_distance = min(90, 24 + 1.15 * (y - 0.55 * height))
             matches = []
             for point in dashes:
                 dx, dy = point[0] - x, point[1] - y
