@@ -155,6 +155,37 @@ def encode(frame):
     return base64.b64encode(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])[1]).decode()
 
 
+class Pairing:
+    def __init__(self):
+        self.pin = f"{secrets.randbelow(1000000):06d}"
+        self.lock = Lock()
+        self.failures = []
+
+    def accept(self, code):
+        with self.lock:
+            now = monotonic()
+            self.failures = [t for t in self.failures if now - t < 60]
+            if len(self.failures) >= 5:
+                return False
+            if code.isascii() and secrets.compare_digest(code, self.pin):
+                return True
+            self.failures.append(now)
+            return False
+
+
+def discover(sock, port):
+    # Only advertise the HTTP port. The phone pairs over a separate connection.
+    while True:
+        try:
+            packet, peer = sock.recvfrom(128)
+            if packet == b"APEX-RC-FIND-1":
+                sock.sendto(f"APEX-RC-1 {port}".encode(), peer)
+        except ConnectionResetError:
+            continue
+        except OSError:
+            return
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -174,6 +205,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
 
     def do_POST(self):
+        if self.path == "/pair":
+            pairing = getattr(self.server, "pairing", None)
+            if pairing and pairing.accept(self.headers.get("X-Pair-Code", "")):
+                return self.reply(self.server.key.encode(), "text/plain")
+            return self.send_error(403)
         if not secrets.compare_digest(self.headers.get("X-Key", ""), self.server.key):
             return self.send_error(403)
         if self.path not in ("/state", "/start", "/stop"):
@@ -197,6 +233,16 @@ def main():
         race = server.race = Race(args.car)
         addresses = socket.gethostbyname_ex(socket.gethostname())[2] if args.host == "0.0.0.0" else [args.host]
         print(race.data["mode"], flush=True)
+        if args.host == "0.0.0.0":
+            server.pairing = Pairing()
+            print(f"Android pairing code: {server.pairing.pin}", flush=True)
+            discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                discovery.bind((args.host, 38080))
+                Thread(target=discover, args=(discovery, server.server_port), daemon=True).start()
+            except OSError as error:
+                discovery.close()
+                print(f"Discovery unavailable. Use the laptop IP address. {error}", flush=True)
         for ip in addresses:
             print(f"http://{ip}:{server.server_port}/#{server.key}", flush=True)
         try:

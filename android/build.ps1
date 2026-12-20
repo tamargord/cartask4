@@ -4,7 +4,7 @@ $tools = "output/android/android-15"
 $platform = "output/android/android-35/android.jar"
 $outDir = "output/android/build"
 New-Item -ItemType Directory -Force "$outDir/classes" | Out-Null
-javac --release 8 -classpath $platform -d "$outDir/classes" android/MainActivity.java
+javac --release 8 -classpath $platform -d "$outDir/classes" android/MainActivity.java android/Discovery.java
 Check-BuildStep
 jar cf "$outDir/app.jar" -C "$outDir/classes" .
 Check-BuildStep

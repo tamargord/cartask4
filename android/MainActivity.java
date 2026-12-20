@@ -44,26 +44,95 @@ public class MainActivity extends Activity {
         title.setTextColor(0xffc7fa55);
         form.addView(title);
         TextView help = new TextView(this);
-        help.setText("\nConnect to your laptop\n\nJoin the same private Wi-Fi and start the APEX server. Paste the full link printed on your laptop, including the # key.\n");
+        help.setText("\nJoin the laptop's private Wi-Fi and start the APEX server. Check the laptop address before pairing.\n");
         help.setTextSize(17);
         form.addView(help);
-        EditText link = new EditText(this);
-        link.setSingleLine(true);
-        link.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        link.setHint("http://192.168...:8080/#...");
-        form.addView(link);
+        TextView status = new TextView(this);
+        status.setTextColor(0xffc7fa55);
+        form.addView(status);
+        EditText host = new EditText(this);
+        host.setSingleLine(true);
+        host.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        host.setHint("Laptop IP address");
+        form.addView(host);
+        EditText pin = new EditText(this);
+        pin.setHint("6-digit laptop code");
+        pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+        form.addView(pin);
         Button connect = new Button(this);
-        connect.setText("Open dashboard");
+        connect.setText("Connect");
         connect.setBackgroundColor(0xffc7fa55);
         connect.setTextColor(0xff101315);
         form.addView(connect);
-        connect.setOnClickListener(v -> {
-            String value = link.getText().toString().trim();
-            if (valid(value)) open(value);
-            else link.setError("Enter the full private Wi-Fi link from your laptop.");
+        Button search = new Button(this);
+        search.setText("Search again");
+        form.addView(search);
+        search.setOnClickListener(v -> {
+            status.setText("Looking for APEX on Wi-Fi...");
+            search.setEnabled(false);
+            connect.setEnabled(false);
+            host.setEnabled(false);
+            host.setText("");
+            new Thread(() -> {
+                java.util.Set<String> found = new java.util.LinkedHashSet<>();
+                try { found.addAll(Discovery.find()); }
+                catch (java.io.IOException | SecurityException ignored) { }
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    search.setEnabled(true);
+                    connect.setEnabled(true);
+                    host.setEnabled(true);
+                    if (found.size() == 1) {
+                        host.setText(found.iterator().next());
+                        status.setText("Laptop found. Enter the code below.");
+                        pin.requestFocus();
+                    } else if (found.isEmpty()) {
+                        status.setText("No laptop found. Retry or type its Wi-Fi IP below.");
+                    } else {
+                        status.setText("Select your laptop");
+                        String[] options = found.toArray(new String[0]);
+                        new android.app.AlertDialog.Builder(this).setTitle("Select your laptop")
+                            .setItems(options, (dialog, i) -> host.setText(options[i])).show();
+                    }
+                });
+            }).start();
         });
+        connect.setOnClickListener(v -> {
+            String input = host.getText().toString().trim();
+            String address = input.contains(":") ? input : input + ":8080";
+            String code = pin.getText().toString();
+            if (!valid("http://" + address + "/#000000000000000000000000")) {
+                host.setError("Enter a private Wi-Fi IP address.");
+                return;
+            }
+            if (!code.matches("[0-9]{6}")) {
+                pin.setError("Enter six digits.");
+                return;
+            }
+            connect.setEnabled(false);
+            search.setEnabled(false);
+            status.setText("Connecting...");
+            new Thread(() -> {
+                try {
+                    String result = Discovery.pair(address, code);
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
+                        if (result != null && valid(result)) open(result);
+                        else status.setText("Check the code. After 5 failed attempts wait one minute.");
+                    });
+                } catch (java.io.IOException | SecurityException error) {
+                    runOnUiThread(() -> status.setText("Check the Wi-Fi address and restart the laptop server."));
+                } finally {
+                    runOnUiThread(() -> {
+                        connect.setEnabled(true);
+                        search.setEnabled(true);
+                    });
+                }
+            }).start();
+        });
+        search.performClick();
     }
-
     static boolean valid(String value) {
         try {
             URI uri = URI.create(value);

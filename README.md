@@ -70,12 +70,11 @@ python -m pip install -r requirements.txt
 ## Phone dashboard
 
 **Android 8 or newer** — Download [APEX RC](android/APEX-RC.apk) on the
-phone using GitHub's Download raw file button. Install the signed APK and
-paste the laptop link into **Open dashboard** after starting the server below.
-Use the private IPv4 address of your laptop (10.x, 172.16–31.x or 192.168.x).
+phone using GitHub's Download raw file button. Install the signed APK.
+Start the laptop server below before opening the app.
 The app displays the dashboard in Android System WebView. Keep it updated.
 The laptop still runs the simulator, camera and controller. Press Stop before
-leaving the app. Use Back to enter a new link when the server restarts.
+leaving the app. Use Back to pair again after restarting the server.
 
 From the repository root, run the following command on the laptop after installing
 the dependencies. On Windows you can replace `python` with `.venv\Scripts\python.exe`.
@@ -86,10 +85,12 @@ python -m src.web --host 0.0.0.0
 
 1. Connect the phone and laptop to the same trusted private Wi-Fi. The command
    above listens on all laptop interfaces. The network must allow devices to
-   reach each other on TCP port 8080.
-2. Open the full printed URL for the laptop's Wi-Fi address on the phone,
-   including the random key after #. Anyone with the link can control the race.
-   HTTP is unencrypted. Keep the link private and avoid public networks.
+   reach each other on TCP port 8080. Discovery uses UDP port 38080.
+2. Open APEX RC. Check that the detected IP matches your laptop, enter the
+   six-digit code printed by the server and tap **Connect**. If the Wi-Fi
+   blocks discovery, type just the laptop's private IPv4 address instead.
+   For a browser, open the printed URL including the random key after #.
+   HTTP is unencrypted. Keep the link and code private and avoid public networks.
 3. Choose a duration and tap **Start race**. Watch the simulated camera,
    steering, speed command, elapsed time and lap count. Tap **Stop** to end early.
    Steering at 50% is straight. Speed is a controller request, not measured velocity.
@@ -100,7 +101,7 @@ python -m src.web --host 0.0.0.0
 
 Only after checking the simulation, connect the laptop to the car's network
 and make sure the phone can reach the laptop. Run
-`python -m src.web --host 0.0.0.0 --car` and open the new link.
+`python -m src.web --host 0.0.0.0 --car` and pair with the new code.
 Do not run another drive controller at the same time. If the camera fails to
 connect, check Wi-Fi and restart the server. Confirm the camera view before
 using **Start car**. Begin with the one-second setting and wheels raised.
