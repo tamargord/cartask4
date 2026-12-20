@@ -1,3 +1,13 @@
 .venv/
 __pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
+.idea/
+.vscode/
+.env
+data/videos/*.mp4
+results/
 output/
