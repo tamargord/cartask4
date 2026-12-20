@@ -11,3 +11,6 @@ htmlcov/
 data/videos/*.mp4
 results/
 output/
+*.apk.idsig
+*.p12
+*.jks

@@ -69,6 +69,14 @@ python -m pip install -r requirements.txt
 
 ## Phone dashboard
 
+**Android 8 or newer** — Download [APEX RC](android/APEX-RC.apk) on the
+phone using GitHub's Download raw file button. Install the signed APK and
+paste the laptop link into **Open dashboard** after starting the server below.
+Use the private IPv4 address of your laptop (10.x, 172.16–31.x or 192.168.x).
+The app displays the dashboard in Android System WebView. Keep it updated.
+The laptop still runs the simulator, camera and controller. Press Stop before
+leaving the app. Use Back to enter a new link when the server restarts.
+
 From the repository root, run the following command on the laptop after installing
 the dependencies. On Windows you can replace `python` with `.venv\Scripts\python.exe`.
 
