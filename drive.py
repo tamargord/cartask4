@@ -50,9 +50,19 @@ def find_drawn_lane(frame, previous=()):
             samples = {}
             for row in rows:
                 points = np.flatnonzero(labels[row - top] == label)
+                # A border shadow can touch the painted line elsewhere in
+                # this component. Keep only a single unambiguous interior run.
+                if len(points) and points[-1] - points[0] + 1 != len(points):
+                    runs = np.split(points, np.flatnonzero(np.diff(points) > 1) + 1)
+                    interior = [run for run in runs if run[0] >= .04 * ANALYSIS_WIDTH
+                                and run[-1] <= .96 * ANALYSIS_WIDTH]
+                    if len(interior) != 1:
+                        continue
+                    points = interior[0]
                 if (
-                    1 <= len(points) <= 24
-                    and points[-1] - points[0] <= 24
+                    1 <= len(points) <= 48
+                    and points[-1] - points[0] <= 48
+                    and len(points) >= .70 * (points[-1] - points[0] + 1)
                     and 0.04 * ANALYSIS_WIDTH <= points[0]
                     and points[-1] <= 0.96 * ANALYSIS_WIDTH
                 ):
@@ -80,9 +90,12 @@ def find_drawn_lane(frame, previous=()):
             if path:
                 last = path[-1][1]
                 dy = last - y
-                if (dy > .065 * height or abs(left - first[last]) > 5 * dy
-                        or abs(right - second[last]) > 5 * dy
-                        or abs(width - (second[last] - first[last])) > 4 * dy):
+                # A receding outside boundary sweeps across the frame on
+                # a hairpin. Accept this only when both edges turn together.
+                dl, dr = left - first[last], right - second[last]
+                bend = dl * dr > 0 and min(abs(dl), abs(dr)) >= .5 * dy
+                if (dy > .065 * height or max(abs(dl), abs(dr)) > (9 if bend else 5) * dy
+                        or abs(width - (second[last] - first[last])) > (8 if bend else 4) * dy):
                     break
             path.append((float(left + right) / 2, y))
         if len(path) < 4 or path[0][1] - path[-1][1] < .08 * height:

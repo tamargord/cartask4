@@ -7,6 +7,19 @@ from drive import find_drawn_lane, road_steering
 
 
 class DrawnRoadTests(unittest.TestCase):
+    def test_hairpin_with_shadow_at_border(self):
+        frame = np.full((238, 424, 3), 180, np.uint8)
+        # The left boundary touches a dark patch at the bottom of the image.
+        cv2.rectangle(frame, (0, 202), (8, 237), 0, -1)
+        cv2.line(frame, (0, 237), (50, 237), 0, 2)
+        cv2.polylines(frame, [np.array([(45, 237), (95, 221), (150, 214),
+                                        (206, 207), (248, 200)])], False, 0, 4)
+        cv2.line(frame, (365, 237), (403, 201), 0, 5)
+        for img, sign in [(frame, 1), (cv2.flip(frame, 1), -1)]:
+            _, path = find_drawn_lane(img)
+            self.assertTrue(path)
+            self.assertGreater(sign * (road_steering(path, 424) - 50), 35)
+
     def test_two_solid_lines_without_dashes(self):
         frame = np.full((238, 424, 3), 180, np.uint8)
         self.assertFalse(find_drawn_lane(frame)[1])
