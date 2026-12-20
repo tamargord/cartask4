@@ -7,6 +7,15 @@ from drive import find_drawn_lane, road_steering
 
 
 class DrawnRoadTests(unittest.TestCase):
+    def test_anticipate_bend_from_straight(self):
+        approach = [(187, 236), (195, 228), (202, 221), (209, 214),
+                    (216, 207), (222, 200), (233, 193)]
+        self.assertGreater(road_steering(approach, 424), 50)
+        self.assertLess(road_steering([(424-x, y) for x, y in approach], 424), 50)
+        straight = [(212, y) for _, y in approach]
+        noisy = straight[:-1] + [(245, 193)]
+        self.assertEqual(road_steering(straight, 424), road_steering(noisy, 424))
+
     def test_hairpin_with_shadow_at_border(self):
         frame = np.full((238, 424, 3), 180, np.uint8)
         # The left boundary touches a dark patch at the bottom of the image.

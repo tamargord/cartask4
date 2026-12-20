@@ -124,6 +124,15 @@ def road_steering(path, frame_width):
     if ((abs(heading) > 1.1 and far_offset * heading > 0.04)
             or (abs(far_offset) > 0.12 and heading * offset > 0)):
         turn = 0.90 * heading + 0.75 * (2 * near[0] / frame_width - 1)
+    elif len(path) >= 6 and abs(near[0] / frame_width - .5) <= .07:
+        # Begin turning while the near road is still centered. Require the
+        # last two segments to agree so one noisy point cannot start a turn.
+        a, b, c = path[-3:]
+        if ((b[0] - a[0]) * heading > 0 and (c[0] - b[0]) * heading > 0
+                and far_offset * heading > 0):
+            weight = min(1.0, max(0.0, (abs(far_offset) - .025) / .095))
+            anticipated = .90 * heading + .75 * (2 * near[0] / frame_width - 1)
+            turn += weight * (anticipated - turn)
     return 50 + 50 * max(-1, min(1, turn))
 
 
