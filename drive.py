@@ -32,6 +32,39 @@ def send_command(sock, steering=NEUTRAL, throttle=NEUTRAL):
     sock.sendto(packet, CAR_ADDRESS)
 
 
+def corner_dashes(dashes, edges, height):
+    """Confirm a sharp turn from regularly spaced ink between two boundaries."""
+    for start in sorted(dashes, key=lambda p: -p[1]):
+        if start[1] < height * .93 or abs(start[0] / ANALYSIS_WIDTH - .5) > .25:
+            continue
+        for sign in (-1, 1):
+            chain = [start]
+            while len(chain) < 6:
+                x, y = chain[-1]
+                choices = [(u, v) for u, v in dashes
+                           if 18 <= sign * (u - x) <= 45 and 1 < y - v <= 18
+                           and v > .80 * height]
+                if not choices:
+                    break
+                chain.append(min(choices, key=lambda p: math.dist(p, (x, y))))
+            if len(chain) < 5 or start[1] - chain[-1][1] < .09 * height:
+                continue
+            for a, b in combinations(edges, 2):
+                rows = sorted(a.keys() & b.keys())
+                if len(rows) < 3:
+                    continue
+                hits = 0
+                for x, y in chain:
+                    if not rows[0] <= y <= rows[-1] + 6:
+                        continue
+                    lo, hi = sorted(np.interp(y, rows, [edge[r] for r in rows]) for edge in (a, b))
+                    if .50 * ANALYSIS_WIDTH < hi - lo < .82 * ANALYSIS_WIDTH and abs(x - (lo + hi)/2) < .18 * (hi - lo):
+                        hits += 1
+                if hits >= 4:
+                    return chain
+    return []
+
+
 def find_drawn_lane(frame, previous=()):
     """Acquire the lane using a dash, then track both ink edges through dash gaps."""
     height = round(frame.shape[0] * ANALYSIS_WIDTH / frame.shape[1])
@@ -132,7 +165,7 @@ def find_drawn_lane(frame, previous=()):
             extension.append((x, y))
         if len(extension) >= 3:
             best_path.extend(extension)
-    return height, best_path
+    return height, best_path or corner_dashes(dashes, edges, height)
 
 
 def road_steering(path, frame_width):

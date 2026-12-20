@@ -3,10 +3,23 @@ import unittest
 import cv2
 import numpy as np
 
-from drive import find_drawn_lane, road_steering
+from drive import corner_dashes, find_drawn_lane, road_steering
 
 
 class DrawnRoadTests(unittest.TestCase):
+    def test_tight_corner_both_directions(self):
+        dashes = [(141, 232), (170, 219), (208, 214), (243, 211), (275, 207), (308, 202)]
+        edges = [{228: 28, 221: 41, 214: 53, 207: 68, 200: 102},
+                 {228: 328, 221: 347, 214: 366, 207: 386, 200: 403}]
+        self.assertFalse(corner_dashes(dashes, edges[:1], 238))
+        self.assertFalse(corner_dashes(dashes[:4], edges, 238))
+        for expected in (100, 0):
+            path = corner_dashes(dashes, edges, 238)
+            self.assertEqual(path, dashes)
+            self.assertEqual(road_steering(path, 424), expected)
+            dashes = [(423-x, y) for x, y in dashes]
+            edges = [{y: 423-x for y, x in e.items()} for e in edges]
+
     def test_stop_without_markings_or_center_dashes(self):
         frame = np.full((238, 424, 3), 180, np.uint8)
         self.assertFalse(find_drawn_lane(frame)[1])
