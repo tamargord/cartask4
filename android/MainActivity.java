@@ -6,6 +6,8 @@ import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 import java.net.URI;
+import android.net.nsd.*;
+import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     private WebView dashboard;
@@ -44,17 +46,13 @@ public class MainActivity extends Activity {
         title.setTextColor(0xffc7fa55);
         form.addView(title);
         TextView help = new TextView(this);
-        help.setText("\nJoin the laptop's private Wi-Fi and start the APEX server. Check the laptop address before pairing.\n");
+        help.setText("\nJoin the laptop's private Wi-Fi and start the APEX server. Match the dashboard name and enter its code.\n");
         help.setTextSize(17);
         form.addView(help);
         TextView status = new TextView(this);
         status.setTextColor(0xffc7fa55);
         form.addView(status);
-        EditText host = new EditText(this);
-        host.setSingleLine(true);
-        host.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        host.setHint("Laptop IP address");
-        form.addView(host);
+        String[] selected = new String[1];
         EditText pin = new EditText(this);
         pin.setHint("6-digit laptop code");
         pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -72,38 +70,45 @@ public class MainActivity extends Activity {
             status.setText("Looking for APEX on Wi-Fi...");
             search.setEnabled(false);
             connect.setEnabled(false);
-            host.setEnabled(false);
-            host.setText("");
+            selected[0] = null;
             new Thread(() -> {
-                java.util.Set<String> found = new java.util.LinkedHashSet<>();
-                try { found.addAll(Discovery.find()); }
+                java.util.Map<String,String> found = new java.util.LinkedHashMap<>();
+                try { found.putAll(Discovery.find()); }
                 catch (java.io.IOException | SecurityException ignored) { }
+                if (found.isEmpty()) {
+                    runOnUiThread(() -> status.setText("Checking for nearby dashboards..."));
+                    try { findNearby(found); }
+                    catch (InterruptedException e) { return; }
+                    catch (RuntimeException ignored) { }
+                }
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     search.setEnabled(true);
-                    connect.setEnabled(true);
-                    host.setEnabled(true);
-                    if (found.size() == 1) {
-                        host.setText(found.iterator().next());
-                        status.setText("Laptop found. Enter the code below.");
+                    String[] names = found.keySet().toArray(new String[0]);
+                    if (names.length == 0) {
+                        status.setText("No dashboard found. Check that the server is running and both devices share a private Wi-Fi network. Tap Search again.");
+                        return;
+                    }
+                    android.content.DialogInterface.OnClickListener choose = (dialog, i) -> {
+                        selected[0] = found.get(names[i]);
+                        status.setText(names[i] + " found");
+                        connect.setEnabled(true);
                         pin.requestFocus();
-                    } else if (found.isEmpty()) {
-                        status.setText("No laptop found. Retry or type its Wi-Fi IP below.");
-                    } else {
-                        status.setText("Select your laptop");
-                        String[] options = found.toArray(new String[0]);
-                        new android.app.AlertDialog.Builder(this).setTitle("Select your laptop")
-                            .setItems(options, (dialog, i) -> host.setText(options[i])).show();
+                    };
+                    if (names.length == 1) choose.onClick(null, 0);
+                    else {
+                        status.setText("Select your dashboard");
+                        new android.app.AlertDialog.Builder(this).setTitle("Select your dashboard")
+                            .setItems(names, choose).show();
                     }
                 });
             }).start();
         });
         connect.setOnClickListener(v -> {
-            String input = host.getText().toString().trim();
-            String address = input.contains(":") ? input : input + ":8080";
+            String address = selected[0];
             String code = pin.getText().toString();
-            if (!valid("http://" + address + "/#000000000000000000000000")) {
-                host.setError("Enter a private Wi-Fi IP address.");
+            if (address == null || !valid("http://" + address + "/#000000000000000000000000")) {
+                status.setText("Dashboard unavailable. Tap Search again.");
                 return;
             }
             if (!code.matches("[0-9]{6}")) {
@@ -122,7 +127,7 @@ public class MainActivity extends Activity {
                         else status.setText("Check the code. After 5 failed attempts wait one minute.");
                     });
                 } catch (java.io.IOException | SecurityException error) {
-                    runOnUiThread(() -> status.setText("Check the Wi-Fi address and restart the laptop server."));
+                    runOnUiThread(() -> status.setText("Check Wi-Fi and tap Search again."));
                 } finally {
                     runOnUiThread(() -> {
                         connect.setEnabled(true);
@@ -132,6 +137,45 @@ public class MainActivity extends Activity {
             }).start();
         });
         search.performClick();
+    }
+    // Android serializes service resolution on older phones. Run off the UI thread.
+    private void findNearby(java.util.Map<String,String> found) throws InterruptedException {
+        NsdManager nsd = getSystemService(NsdManager.class);
+        BlockingQueue<NsdServiceInfo> pending = new LinkedBlockingQueue<>(32);
+        NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+            public void onServiceFound(NsdServiceInfo info) {
+                if (info.getServiceName().matches("APEX-[A-F0-9]{6}")) pending.offer(info);
+            }
+            public void onDiscoveryStarted(String type) {}
+            public void onDiscoveryStopped(String type) {}
+            public void onServiceLost(NsdServiceInfo info) {}
+            public void onStartDiscoveryFailed(String type, int error) {}
+            public void onStopDiscoveryFailed(String type, int error) {}
+        };
+        nsd.discoverServices("_apexrc._tcp.", NsdManager.PROTOCOL_DNS_SD, listener);
+        try {
+            long deadline = android.os.SystemClock.elapsedRealtime() + 4500;
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                NsdServiceInfo service = pending.poll(500, TimeUnit.MILLISECONDS);
+                if (service == null) {
+                    if (!found.isEmpty()) break;
+                    continue;
+                }
+                BlockingQueue<String> result = new LinkedBlockingQueue<>(1);
+                nsd.resolveService(service, new NsdManager.ResolveListener() {
+                    public void onResolveFailed(NsdServiceInfo info, int error) { result.offer(""); }
+                    public void onServiceResolved(NsdServiceInfo info) {
+                        java.net.InetAddress ip = info.getHost();
+                        result.offer(ip instanceof java.net.Inet4Address && ip.isSiteLocalAddress()
+                            ? ip.getHostAddress() + ":" + info.getPort() : "");
+                    }
+                });
+                String endpoint = result.poll(2, TimeUnit.SECONDS);
+                if (endpoint != null && !endpoint.isEmpty()) found.put(service.getServiceName(), endpoint);
+            }
+        } finally {
+            nsd.stopServiceDiscovery(listener);
+        }
     }
     static boolean valid(String value) {
         try {

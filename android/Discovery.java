@@ -6,8 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class Discovery {
-    static Set<String> find() throws IOException {
-        Set<String> results = new LinkedHashSet<>();
+    static Map<String,String> find() throws IOException {
+        Map<String,String> results = new LinkedHashMap<>();
         Set<InetAddress> targets = new HashSet<>();
         targets.add(InetAddress.getByName("255.255.255.255"));
         for (NetworkInterface net : Collections.list(NetworkInterface.getNetworkInterfaces())) {
@@ -19,7 +19,7 @@ final class Discovery {
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.setBroadcast(true);
             socket.setSoTimeout(250);
-            byte[] query = "APEX-RC-FIND-1".getBytes(StandardCharsets.US_ASCII);
+            byte[] query = "APEX-RC-FIND-2".getBytes(StandardCharsets.US_ASCII);
             for (int round = 0; round < 3; round++) {
                 for (InetAddress address : targets) {
                     try {
@@ -33,8 +33,8 @@ final class Discovery {
                     catch (SocketTimeoutException timeout) { continue; }
                     String msg = new String(reply.getData(), 0, reply.getLength(), StandardCharsets.US_ASCII);
                     if (reply.getPort() == 38080 && reply.getAddress().isSiteLocalAddress()
-                            && msg.matches("APEX-RC-1 [0-9]{1,5}")) {
-                        results.add(reply.getAddress().getHostAddress() + ":" + msg.split(" ")[1]);
+                            && msg.matches("APEX-RC-2 [0-9]{1,5} APEX-[A-F0-9]{6}")) {
+                        results.put(msg.split(" ")[2], reply.getAddress().getHostAddress() + ":" + msg.split(" ")[1]);
                     }
                 }
                 if (!results.isEmpty()) break;

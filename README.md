@@ -85,10 +85,13 @@ python -m src.web --host 0.0.0.0
 
 1. Connect the phone and laptop to the same trusted private Wi-Fi. The command
    above listens on all laptop interfaces. The network must allow devices to
-   reach each other on TCP port 8080. Discovery uses UDP port 38080.
-2. Open APEX RC. Check that the detected IP matches your laptop, enter the
-   six-digit code printed by the server and tap **Connect**. If the Wi-Fi
-   blocks discovery, type just the laptop's private IPv4 address instead.
+   reach each other on TCP port 8080. Discovery uses UDP port 38080 with
+   mDNS as a fallback. On Windows, double-click **Start APEX.cmd** to
+   launch the simulator with phone access after installing dependencies.
+2. Open APEX RC 1.2. Match the dashboard name shown on both screens,
+   enter the six-digit code printed by the server and tap **Connect**.
+   If discovery fails, check the server and try **Search again**.
+   Networks with client isolation may require switching to another private Wi-Fi.
    For a browser, open the printed URL including the random key after #.
    HTTP is unencrypted. Keep the link and code private and avoid public networks.
 3. Choose a duration and tap **Start race**. Watch the simulated camera,

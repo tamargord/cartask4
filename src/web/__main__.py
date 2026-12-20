@@ -173,13 +173,28 @@ class Pairing:
             return False
 
 
-def discover(sock, port):
-    # Only advertise the HTTP port. The phone pairs over a separate connection.
+def advertise(addresses, port, label):
+    from zeroconf import ServiceInfo, Zeroconf, IPVersion
+    kind = "_apexrc._tcp.local."
+    info = ServiceInfo(kind, f"APEX-{label}.{kind}", port=port,
+                       parsed_addresses=addresses, server=f"apex-{label}.local.")
+    service = Zeroconf(ip_version=IPVersion.V4Only)
+    try:
+        service.register_service(info)
+    except Exception:
+        service.close()
+        raise
+    return service
+
+
+def discover(sock, port, label):
     while True:
         try:
             packet, peer = sock.recvfrom(128)
             if packet == b"APEX-RC-FIND-1":
                 sock.sendto(f"APEX-RC-1 {port}".encode(), peer)
+            elif packet == b"APEX-RC-FIND-2":
+                sock.sendto(f"APEX-RC-2 {port} APEX-{label}".encode(), peer)
         except ConnectionResetError:
             continue
         except OSError:
@@ -233,16 +248,23 @@ def main():
         race = server.race = Race(args.car)
         addresses = socket.gethostbyname_ex(socket.gethostname())[2] if args.host == "0.0.0.0" else [args.host]
         print(race.data["mode"], flush=True)
+        service = None
         if args.host == "0.0.0.0":
             server.pairing = Pairing()
+            label = secrets.token_hex(3).upper()
+            print(f"Dashboard: APEX-{label}", flush=True)
             print(f"Android pairing code: {server.pairing.pin}", flush=True)
             discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
                 discovery.bind((args.host, 38080))
-                Thread(target=discover, args=(discovery, server.server_port), daemon=True).start()
+                Thread(target=discover, args=(discovery, server.server_port, label), daemon=True).start()
             except OSError as error:
                 discovery.close()
-                print(f"Discovery unavailable. Use the laptop IP address. {error}", flush=True)
+                print(f"UDP discovery unavailable: {error}", flush=True)
+            try:
+                service = advertise(addresses, server.server_port, label)
+            except Exception as error:
+                print(f"mDNS unavailable: {error}", flush=True)
         for ip in addresses:
             print(f"http://{ip}:{server.server_port}/#{server.key}", flush=True)
         try:
@@ -253,6 +275,9 @@ def main():
             race.cancel("Server shutting down")
             if race.frames:
                 race.frames.stop.set()
+        finally:
+            if service:
+                service.close()
 
 
 if __name__ == "__main__":
