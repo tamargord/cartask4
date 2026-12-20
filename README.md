@@ -67,6 +67,18 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
+## Computer dashboard
+
+Double-click **Start APEX Desktop.cmd** on Windows to run the simulator in
+your default browser on this computer only. No phone or Tailscale is required.
+Keep the terminal open. If the tab closes, reopen the **Computer dashboard**
+link printed there. Press Ctrl+C in the terminal to shut down the server.
+
+Choose one launcher per session. **Start APEX.cmd** opens the same dashboard
+with nearby phone access. **Start APEX Remote.cmd** opens it with Tailscale
+access. Either device can stop a race. Keep the tab that started it visible.
+For the command line, add `--open-browser` to the server command.
+
 ## Phone dashboard
 
 **Android 8 or newer** — Download [APEX RC](android/APEX-RC.apk) on the

@@ -30,11 +30,22 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);background:#1
 button{flex:1;min-height:56px;background:#c7fa55;color:#101315;border:0;cursor:pointer;font-size:16px}
 button:disabled{opacity:.42;cursor:default}
 #stop{background:#ff645e}#alert{color:#ffb277;overflow-wrap:anywhere}
+@media(min-width:900px){
+ main{max-width:1320px;padding:32px;display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,32%);column-gap:32px}
+ header,#mode,h1{grid-column:1/-1}
+ header{padding-bottom:20px;border-bottom:1px solid #31373a}
+ h1{font-size:36px;margin-bottom:22px}
+ figure{align-self:start}
+ aside{min-width:0}
+ section{margin-top:0}
+ footer{position:static;transform:none;width:100%;padding:16px 0 0}
+}
 </style>
 <main>
 <header><strong>APEX</strong><span id="link">Connecting</span></header>
 <div id="mode">Race control</div><h1 id="phase">Waiting for feed</h1>
 <figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"></figure>
+<aside>
 <section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
 <progress id="progress" value="0" max="60"></progress>
 <article>
@@ -44,6 +55,7 @@ button:disabled{opacity:.42;cursor:default}
 <label>Race duration<select id="limit"><option value="1">1 sec</option><option value="5">5 sec</option><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></label>
 <p id="alert" role="alert"></p><p id="hint"></p>
 <footer><button id="start" disabled>Start race</button><button id="stop">■ Stop</button></footer>
+</aside>
 </main>
 <script>
 const el=id=>document.getElementById(id)
@@ -115,7 +127,7 @@ el('start').onclick=()=>{
 }
 el('stop').onclick=()=>command('stop')
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden&&active)request('stop',true).catch(()=>{})
+ if(document.hidden&&active)request('leave',true).catch(()=>{})
 })
 poll()
 </script>

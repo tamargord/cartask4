@@ -7,6 +7,7 @@ import ipaddress
 import os
 import shutil
 import subprocess
+import webbrowser
 from pathlib import Path
 import secrets
 import socket
@@ -90,7 +91,7 @@ class Race:
                 self.data.update(limit=limit, elapsed=0, phase="Starting", laps=None if self.physical else 0)
                 self.worker = Thread(target=self.execute, args=(limit,), daemon=False)
                 self.worker.start()
-            elif action == "/stop" and self.run:
+            elif self.run and (action == "/stop" or (action == "/leave" and self.run == owner)):
                 self.reason = "Stopped by operator"
                 self.stop.set()
             elif action == "/state" and self.run == owner and self.run:
@@ -231,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if not secrets.compare_digest(self.headers.get("X-Key", ""), self.server.key):
             return self.send_error(403)
-        if self.path not in ("/state", "/start", "/stop"):
+        if self.path not in ("/state", "/start", "/stop", "/leave"):
             return self.send_error(404)
         try:
             data = self.server.race.action(self.path, self.headers.get("X-Owner"),
@@ -264,6 +265,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--remote", action="store_true", help="Listen only on the Tailscale address")
+    parser.add_argument("--open-browser", action="store_true", help="Open the dashboard on this computer")
     args = parser.parse_args()
     if args.remote:
         if args.host != "127.0.0.1" or args.port != 8080:
@@ -297,7 +299,12 @@ def main():
                 service = advertise(addresses, server.server_port, label)
             except Exception as error:
                 print(f"mDNS unavailable: {error}", flush=True)
-        if not args.remote:
+        if args.open_browser:
+            host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
+            url = f"http://{host}:{server.server_port}/#{server.key}"
+            print(f"Computer dashboard: {url}", flush=True)
+            Thread(target=webbrowser.open_new_tab, args=(url,), daemon=True).start()
+        if not args.remote and (not args.open_browser or args.host == "0.0.0.0"):
             for ip in addresses:
                 print(f"http://{ip}:{server.server_port}/#{server.key}", flush=True)
         try:
