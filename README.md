@@ -30,6 +30,16 @@ Power on the car and join its Wi-Fi network from the laptop. Start the overlay w
 
 Pass an RTSP address after `--live` if your car uses a different one. Press Q or Escape to quit, or add `--seconds 10` for a timed check. The live preview displays steering and speed suggestions while leaving the car stationary. A trace can appear on objects outside the track. Check that the yellow line follows the actual center dashes on a straight and a turn before using these values for driving.
 
+## Follow the drawn road with the physical car
+
+Lay the track flat on a clear floor. Place the car over the center dashes and point it along the lane. Start with a short trial. The drive mode is tuned for the dark dashes on the yellow practice sheet and uses the course starter's steering range.
+
+```powershell
+.\.venv\Scripts\python.exe drive.py --seconds 1 --preview
+```
+
+The car waits for a centered lane before sending forward commands. Steering uses the direction of the road ahead, and both road edges support tracking between dashes. On lane loss the program sends neutral commands immediately and ends the run if the view does not recover within a quarter second. Press Q or Escape to stop. A stalled camera or the time limit ends the run.
+
 ## Simulator review
 
 | Option | Fit for this project |
