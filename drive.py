@@ -138,7 +138,7 @@ class LiveFrames(Thread):
             self.error = error
 
 
-def follow_lane(sock, frames, seconds, preview):
+def follow_lane(sock, frames, seconds, preview, *, observe=None, cancelled=None):
     startup_deadline = perf_counter() + 8
     aligned_since = None
     drive_deadline = None
@@ -150,6 +150,8 @@ def follow_lane(sock, frames, seconds, preview):
     lane_lost_at = None
     while True:
         now = perf_counter()
+        if cancelled and cancelled():
+            return "Stop requested."
         if drive_deadline is not None and now >= drive_deadline:
             return f"Time limit reached. Sent {sent} forward commands."
         if frames.error is not None:
@@ -215,7 +217,17 @@ def follow_lane(sock, frames, seconds, preview):
         else:
             lane_lost_at = None
 
+        if observe and previous_frame is not None:
+            elapsed = 0 if drive_deadline is None else seconds - (drive_deadline - now)
+            observe(timestamp, frame, path, steering_wheel, speed if drive_deadline and lane_visible else 0,
+                    elapsed, "Aligning" if drive_deadline is None else "Racing" if lane_visible else "Lane lost")
+
         if drive_deadline is not None and now >= next_command:
+            now = perf_counter()
+            if cancelled and cancelled():
+                return "Stop requested."
+            if now - timestamp > MAX_FRAME_AGE:
+                return "Video stalled."
             if now >= drive_deadline:
                 continue
             if lane_visible:

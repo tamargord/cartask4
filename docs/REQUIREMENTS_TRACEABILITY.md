@@ -35,7 +35,7 @@ acceptance criteria have been tested and evidence exists.
 | R11 | Guideline 4 | No human in the driving control loop | Autonomous race demonstration | PENDING |
 | R12 | Guideline 5 | Accessible repository for non-CS students | README and usability evaluation | IN PROGRESS |
 | R13 | Requirement 1 | Working live demonstration in class | Recorded class demonstration | PENDING |
-| R14 | Requirement 2 | Simple smartphone web application | Functional mobile browser test | PENDING |
+| R14 | Requirement 2 | Simple smartphone web application | src/web, tests/test_web.py, physical phone test pending | IMPLEMENTED |
 | R15 | To Do 1 | Create a repository | GitHub repository | VERIFIED |
 | R16 | To Do 1 | Define the problem and project scope | README.md | IMPLEMENTED |
 | R17 | To Do 2 | Define an SRS document | docs/SRS.md | IMPLEMENTED |

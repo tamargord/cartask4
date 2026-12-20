@@ -67,6 +67,45 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
+## Phone dashboard
+
+From the repository root, run the following command on the laptop after installing
+the dependencies. On Windows you can replace `python` with `.venv\Scripts\python.exe`.
+
+```sh
+python -m src.web --host 0.0.0.0
+```
+
+1. Connect the phone and laptop to the same trusted private Wi-Fi. The command
+   above listens on all laptop interfaces. The network must allow devices to
+   reach each other on TCP port 8080.
+2. Open the full printed URL for the laptop's Wi-Fi address on the phone,
+   including the random key after #. Anyone with the link can control the race.
+   HTTP is unencrypted. Keep the link private and avoid public networks.
+3. Choose a duration and tap **Start race**. Watch the simulated camera,
+   steering, speed command, elapsed time and lap count. Tap **Stop** to end early.
+   Steering at 50% is straight. Speed is a controller request, not measured velocity.
+4. Press Ctrl+C on the laptop to shut down. Each launch creates a fresh key.
+   For a laptop-only simulation use `python -m src.web`.
+
+### Physical car
+
+Only after checking the simulation, connect the laptop to the car's network
+and make sure the phone can reach the laptop. Run
+`python -m src.web --host 0.0.0.0 --car` and open the new link.
+Do not run another drive controller at the same time. If the camera fails to
+connect, check Wi-Fi and restart the server. Confirm the camera view before
+using **Start car**. Begin with the one-second setting and wheels raised.
+Physical mode shows time remaining. It cannot detect physical lap crossings.
+
+Keep a physical power switch within reach. Hiding the page requests a stop.
+The drive loop also checks for a missing controlling phone heartbeat after
+one second and attempts neutral commands when it exits. A network failure
+can prevent their delivery. Verify stopping on the actual hardware before
+placing it on a clear track. The browser is not a hardware emergency switch.
+
+Run the offline checks with `python -m unittest discover -s tests -v`.
+
 ## Reference Material
 
 Starter RC car communication framework:

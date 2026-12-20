@@ -1,0 +1,122 @@
+﻿<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101315">
+<title>Apex · RC race control</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101315;color:#f6f7f3;font:15px system-ui;font-variant-numeric:tabular-nums}
+main{max-width:640px;margin:auto;padding:18px 16px 110px}
+header,section,footer,article,label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:22px}strong{font:bold italic 24px Arial;letter-spacing:-1px}
+strong:before{content:"";display:inline-block;width:25px;height:17px;background:repeating-linear-gradient(90deg,#c7fa55 0 6px,transparent 6px 9px);transform:skew(-24deg);margin-right:9px}
+small,label,span{color:#b4bcc1;font-size:13px}
+#link{border:1px solid #40474c;border-radius:30px;padding:6px 12px}
+#link.online,#mode{color:#c7fa55}
+#mode{font:bold 12px monospace;text-transform:uppercase;letter-spacing:1.5px}
+h1{margin:3px 0 12px;font-size:28px;letter-spacing:-1px}
+figure{position:relative;background:#202629;margin:0;border-radius:16px;overflow:hidden;aspect-ratio:16/9}
+img{width:100%;height:100%;object-fit:contain}
+figure span{position:absolute;inset:45% 0;text-align:center}
+section{margin:18px 0 8px}b{display:block;font-size:23px;margin-top:3px}
+progress{width:100%;accent-color:#c7fa55;height:9px}
+article{margin:16px 0}article div{flex:1;padding:14px;background:#1c2124;border-radius:14px}
+meter{width:100%;height:10px;accent-color:#c7fa55}
+select,button{font:inherit;font-weight:650;color:inherit;background:#22282c;border:1px solid #41494e;border-radius:12px;padding:12px}
+select{min-width:110px;font-size:16px}
+p{color:#bdc7ca;line-height:1.45;margin:12px 0}
+footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);background:#101315;width:min(100%,640px);padding:12px 16px max(14px,env(safe-area-inset-bottom));border-top:1px solid #31373a}
+button{flex:1;min-height:56px;background:#c7fa55;color:#101315;border:0;cursor:pointer;font-size:16px}
+button:disabled{opacity:.42;cursor:default}
+#stop{background:#ff645e}#alert{color:#ffb277;overflow-wrap:anywhere}
+</style>
+<main>
+<header><strong>APEX</strong><span id="link">Connecting</span></header>
+<div id="mode">Race control</div><h1 id="phase">Waiting for feed</h1>
+<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"></figure>
+<section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
+<progress id="progress" value="0" max="60"></progress>
+<article>
+<div><small>Steering</small><b id="wheel">—</b><meter id="turn" min="0" max="100" value="50"></meter></div>
+<div><small>Speed command</small><b id="speed">—</b><meter id="power" min="0" max="100" value="0"></meter></div>
+</article>
+<label>Race duration<select id="limit"><option value="1">1 sec</option><option value="5">5 sec</option><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></label>
+<p id="alert" role="alert"></p><p id="hint"></p>
+<footer><button id="start" disabled>Start race</button><button id="stop">■ Stop</button></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const key=location.hash.slice(1)
+const owner=crypto.getRandomValues(new Uint32Array(4)).join('-')
+let initial=true, real=false, busy=false, active=false, serial=0
+async function request(action,keepalive=false){
+ const response=await fetch('/'+action,{method:'POST',keepalive,
+ headers:{'X-Key':key,'X-Owner':owner,'X-Limit':el('limit').value},
+ signal:AbortSignal.timeout(1500)})
+ if(!response.ok) throw Error(response.status===403?'Open the complete link printed on the laptop.':'Command rejected. Check the laptop.')
+ return response.json()
+}
+function render(s){
+ real=s.mode==='Physical car'
+ active=s.active
+ el('link').textContent='● Connected'
+ el('link').className='online'
+ el('mode').textContent=s.mode
+ el('phase').textContent=s.phase
+ el('empty').hidden=!!s.image
+ el('feed').hidden=!s.image
+ if(s.image)el('feed').src='data:image/jpeg;base64,'+s.image
+ el('time').textContent='0'+Math.floor(s.elapsed/60)+':'+(s.elapsed%60).toFixed(1).padStart(4,'0')
+ el('metric').textContent=real?'Time left':'Laps'
+ el('laps').textContent=real?(s.limit-s.elapsed).toFixed(1)+' s':s.laps
+ el('progress').max=s.limit
+ el('progress').value=s.elapsed
+ el('wheel').textContent=s.wheel+'%'
+ el('turn').value=s.wheel
+ el('speed').textContent=s.speed+'%'
+ el('power').value=s.speed
+ if(initial||active)el('limit').value=s.limit
+ initial=false
+ el('limit').disabled=active||busy
+ el('start').disabled=active||busy||!s.image
+ el('start').textContent=real?'Start car':'Start race'
+ el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':'')
+ el('hint').textContent=real?'Physical controls enabled. Keep the track clear and stay near the car.':'Practice track · Simulated driving only. Steering at 50% is straight.'
+}
+async function update(action){
+ const id=++serial
+ try{
+  const s=await request(action)
+  if(id===serial)render(s)
+ }catch(e){
+  if(id!==serial)return
+  el('link').className=''
+  el('link').textContent='Disconnected'
+  el('start').disabled=true
+  el('feed').hidden=true
+  el('empty').hidden=false
+  el('phase').textContent='Signal lost'
+  el('alert').textContent=e.message+' Check the car directly.'
+ }
+}
+async function poll(){
+ if(!busy&&!document.hidden)await update('state')
+ setTimeout(poll,100)
+}
+async function command(action){
+ busy=true
+ el('start').disabled=true
+ await update(action)
+ busy=false
+}
+el('start').onclick=()=>{
+ if(!real||confirm('Start the physical car for up to '+el('limit').value+' seconds? Confirm the track is clear.'))command('start')
+}
+el('stop').onclick=()=>command('stop')
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&active)request('stop',true).catch(()=>{})
+})
+poll()
+</script>
+</html>
