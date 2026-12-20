@@ -53,8 +53,8 @@ def find_drawn_lane(frame, previous=()):
             for row in rows:
                 points = np.flatnonzero(labels[row - top] == label)
                 if (
-                    1 <= len(points) <= 16
-                    and points[-1] - points[0] <= 16
+                    1 <= len(points) <= 24
+                    and points[-1] - points[0] <= 24
                     and 0.04 * ANALYSIS_WIDTH <= points[0]
                     and points[-1] <= 0.96 * ANALYSIS_WIDTH
                 ):
@@ -69,22 +69,36 @@ def find_drawn_lane(frame, previous=()):
     best_path, best_score = [], math.inf
     for first, second in combinations(edges, 2):
         shared = sorted(first.keys() & second.keys(), reverse=True)
+        # Near the apex, perspective can widen the closest rows beyond the
+        # lane model. Keep the supported part of the same two boundaries.
+        while shared and abs(first[shared[0]] - second[shared[0]]) > 0.60 * ANALYSIS_WIDTH:
+            shared.pop(0)
+        while shared and abs(first[shared[-1]] - second[shared[-1]]) > 0.68 * ANALYSIS_WIDTH:
+            shared.pop()
         if len(shared) < 3 or shared[0] - shared[-1] < 0.08 * height:
             continue
         a, b = (np.asarray([edge[row] for row in shared]) for edge in (first, second))
         widths = np.abs(b - a)
-        if min(widths) < 22 or max(widths) > 0.60 * ANALYSIS_WIDTH:
+        if min(widths) < 22 or max(widths) > 0.68 * ANALYSIS_WIDTH:
             continue
         if np.any((a < b) != (a[0] < b[0])):
             continue
         middle = (a + b) / 2
         dash_error = math.inf
+        matched_rows = []
         for x, y in dashes:
             if not shared[-1] - 0.06 * height <= y <= shared[0] + 8:
                 continue
             center = np.interp(y, shared[::-1], middle[::-1])
             width = np.interp(y, shared[::-1], widths[::-1])
-            dash_error = min(dash_error, abs(x - center) / width)
+            error = abs(x - center) / width
+            if error <= 0.15 and shared[-1] <= y <= shared[0] + 4:
+                matched_rows.append(y)
+            dash_error = min(dash_error, error)
+        if max(widths) > 0.60 * ANALYSIS_WIDTH and (
+            len(matched_rows) < 2 or max(matched_rows) - min(matched_rows) < 8
+        ):
+            continue
         # A bend can make the lane look wider higher in the image. Require a
         # visible dash before accepting that geometry.
         if widths[-1] >= widths[0] and dash_error > 0.20:
@@ -102,15 +116,36 @@ def find_drawn_lane(frame, previous=()):
         if score <= 0.20 and score < best_score:
             best_score = score
             best_path = list(zip(middle.tolist(), shared))
+    # A tight corner can carry one boundary out of view. Extend only an
+    # established lane with a continuous chain of painted center dashes.
+    if best_path and best_path[-1][1] > 0.80 * height:
+        extension = []
+        x, y = best_path[-1]
+        direction = np.sign(x - best_path[0][0])
+        while direction and len(extension) < 4:
+            candidates = [(u, v) for u, v in dashes
+                          if 0.78 * height < v < y - 1 and y - v < 17
+                          and max(3, y - v) < direction * (u - x) < 37]
+            if not candidates:
+                break
+            x, y = min(candidates, key=lambda p: math.dist(p, (x, y)))
+            extension.append((x, y))
+        if len(extension) >= 3:
+            best_path.extend(extension)
     return height, best_path
 
 
 def road_steering(path, frame_width):
     """Steer into the direction of the road before the car reaches the bend."""
     near, far = path[0], path[-1]
-    offset = (near[0] - frame_width / 2) / (frame_width / 2)
+    target = path[round(0.65 * (len(path) - 1))]
+    offset = (target[0] - frame_width / 2) / (frame_width / 2)
     heading = math.atan2(far[0] - near[0], near[1] - far[1])
-    turn = 0.90 * heading + 0.75 * offset
+    # Compensate for right drift on the practice car. Use the heading only
+    # when the far end continues well past center into the same turn.
+    turn = 3 * offset - 0.15
+    if abs(far[0] / frame_width - 0.5) > 0.12 and heading * offset > 0:
+        turn = 0.90 * heading + 0.75 * (2 * near[0] / frame_width - 1)
     return 50 + 50 * max(-1, min(1, turn))
 
 
