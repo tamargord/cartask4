@@ -6,6 +6,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class Discovery {
+    static String remoteAddress(String number) {
+        if (!number.matches("[0-9]{7}")) return null;
+        int id = Integer.parseInt(number);
+        if (id >= (1 << 22)) return null;
+        return "100." + (64 + (id >> 16)) + "." + ((id >> 8) & 255) + "." + (id & 255) + ":8080";
+    }
+
     static Map<String,String> find() throws IOException {
         Map<String,String> results = new LinkedHashMap<>();
         Set<InetAddress> targets = new HashSet<>();

@@ -12,6 +12,8 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
     private WebView dashboard;
     private LinearLayout root;
+    private boolean remote;
+    private int screen;
     private int dp(int x) { return Math.round(x * getResources().getDisplayMetrics().density); }
 
     @Override public void onCreate(Bundle state) {
@@ -25,10 +27,12 @@ public class MainActivity extends Activity {
             return insets;
         });
         setContentView(root);
+        remote = getPreferences(MODE_PRIVATE).getBoolean("remote", false);
         connectScreen();
     }
 
     private void connectScreen() {
+        int current = ++screen;
         root.removeAllViews();
         if (dashboard != null) {
             dashboard.destroy();
@@ -46,13 +50,27 @@ public class MainActivity extends Activity {
         title.setTextColor(0xffc7fa55);
         form.addView(title);
         TextView help = new TextView(this);
-        help.setText("\nJoin the laptop's private Wi-Fi and start the APEX server. Match the dashboard name and enter its code.\n");
+        Button toggle = new Button(this);
+        toggle.setText(remote ? "Switch to nearby Wi-Fi" : "Use mobile data / different Wi-Fi");
+        toggle.setOnClickListener(v -> {
+            remote = !remote;
+            connectScreen();
+        });
+        form.addView(toggle);
+        help.setText(remote ? "\nRemote · Tailscale\n\nConnect Tailscale on both devices and run Start APEX Remote on the laptop. Enter its device number and pairing code.\n" :
+                "\nJoin the laptop's private Wi-Fi and start the APEX server. Match the dashboard name and enter its code.\n");
         help.setTextSize(17);
         form.addView(help);
         TextView status = new TextView(this);
         status.setTextColor(0xffc7fa55);
         form.addView(status);
         String[] selected = new String[1];
+        EditText number = new EditText(this);
+        number.setHint("7-digit device number");
+        number.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        number.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(7)});
+        number.setText(getPreferences(MODE_PRIVATE).getString("device", ""));
+        if (remote) form.addView(number);
         EditText pin = new EditText(this);
         pin.setHint("6-digit laptop code");
         pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -65,7 +83,7 @@ public class MainActivity extends Activity {
         form.addView(connect);
         Button search = new Button(this);
         search.setText("Search again");
-        form.addView(search);
+        if (!remote) form.addView(search);
         search.setOnClickListener(v -> {
             status.setText("Looking for APEX on Wi-Fi...");
             search.setEnabled(false);
@@ -82,7 +100,7 @@ public class MainActivity extends Activity {
                     catch (RuntimeException ignored) { }
                 }
                 runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing()) return;
+                    if (current != screen || isDestroyed() || isFinishing()) return;
                     search.setEnabled(true);
                     String[] names = found.keySet().toArray(new String[0]);
                     if (names.length == 0) {
@@ -105,7 +123,16 @@ public class MainActivity extends Activity {
             }).start();
         });
         connect.setOnClickListener(v -> {
-            String address = selected[0];
+            String device = number.getText().toString();
+            String address = remote ? Discovery.remoteAddress(device) : selected[0];
+            if (remote && address == null) {
+                number.setError("Check the seven digits shown on the laptop.");
+                return;
+            }
+            if (remote && !vpnConnected()) {
+                status.setText("Connect Tailscale on this phone first.");
+                return;
+            }
             String code = pin.getText().toString();
             if (address == null || !valid("http://" + address + "/#000000000000000000000000")) {
                 status.setText("Dashboard unavailable. Tap Search again.");
@@ -118,25 +145,50 @@ public class MainActivity extends Activity {
             connect.setEnabled(false);
             search.setEnabled(false);
             status.setText("Connecting...");
+            toggle.setEnabled(false);
+            number.setEnabled(false);
             new Thread(() -> {
                 try {
                     String result = Discovery.pair(address, code);
                     runOnUiThread(() -> {
-                        if (isDestroyed() || isFinishing()) return;
-                        if (result != null && valid(result)) open(result);
+                        if (current != screen || isDestroyed() || isFinishing()) return;
+                        if (result != null && valid(result)) {
+                            getPreferences(MODE_PRIVATE).edit().putBoolean("remote", remote)
+                                .putString("device", device).apply();
+                            open(result);
+                        }
                         else status.setText("Check the code. After 5 failed attempts wait one minute.");
                     });
                 } catch (java.io.IOException | SecurityException error) {
-                    runOnUiThread(() -> status.setText("Check Wi-Fi and tap Search again."));
+                    runOnUiThread(() -> status.setText(remote ?
+                        "Check Tailscale on both devices, the device number and the remote server." :
+                        "Check Wi-Fi and tap Search again."));
                 } finally {
                     runOnUiThread(() -> {
                         connect.setEnabled(true);
                         search.setEnabled(true);
+                        toggle.setEnabled(true);
+                        number.setEnabled(true);
                     });
                 }
             }).start();
         });
-        search.performClick();
+        if (!remote) search.performClick();
+    }
+
+    private boolean vpnConnected() {
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network active = cm.getActiveNetwork();
+        if (active == null) return false;
+        android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+        if (caps == null || !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return false;
+        android.net.LinkProperties links = cm.getLinkProperties(active);
+        if (links == null) return false;
+        for (android.net.LinkAddress link : links.getLinkAddresses()) {
+            byte[] ip = link.getAddress().getAddress();
+            if (ip.length == 4 && ip[0] == 100 && (ip[1] & 0xc0) == 64) return true;
+        }
+        return false;
     }
     // Android serializes service resolution on older phones. Run off the UI thread.
     private void findNearby(java.util.Map<String,String> found) throws InterruptedException {
@@ -177,7 +229,7 @@ public class MainActivity extends Activity {
             nsd.stopServiceDiscovery(listener);
         }
     }
-    static boolean valid(String value) {
+    private boolean valid(String value) {
         try {
             URI uri = URI.create(value);
             String host = uri.getHost();
@@ -188,7 +240,8 @@ public class MainActivity extends Activity {
             int second = Integer.parseInt(parts[1]);
             boolean local = host.startsWith("10.") || host.startsWith("192.168.") ||
                     (host.startsWith("172.") && second >= 16 && second <= 31);
-            return local && uri.getPort() > 0 && uri.getPort() <= 65535 &&
+            boolean allowed = remote ? host.startsWith("100.") && second >= 64 && second <= 127 : local;
+            return allowed && uri.getPort() > 0 && uri.getPort() <= 65535 &&
                     value.matches("http://[0-9.]+:[0-9]+/#[a-zA-Z0-9_-]{24}");
         } catch (IllegalArgumentException e) { return false; }
     }

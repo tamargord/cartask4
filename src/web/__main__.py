@@ -3,6 +3,10 @@ import argparse
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import ipaddress
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import secrets
 import socket
@@ -237,18 +241,46 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(json.dumps(data).encode(), "application/json")
 
 
+def remote_endpoint():
+    executable = shutil.which("tailscale") or str(
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe")
+    try:
+        result = subprocess.run([executable, "status", "--json"], capture_output=True,
+                                timeout=8, check=True, encoding="utf-8")
+        status = json.loads(result.stdout)
+        if status.get("BackendState") != "Running":
+            raise ValueError
+        network = ipaddress.ip_network("100.64.0.0/10")
+        address = next(ipaddress.ip_address(ip) for ip in status["Self"]["TailscaleIPs"]
+                       if ipaddress.ip_address(ip) in network)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, StopIteration) as error:
+        raise ValueError("Install Tailscale, sign in and connect it on the laptop, then retry.") from error
+    return str(address), f"{int(address) - int(network.network_address):07d}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--car", action="store_true", help="Enable real vehicle commands")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--remote", action="store_true", help="Listen only on the Tailscale address")
     args = parser.parse_args()
+    if args.remote:
+        if args.host != "127.0.0.1" or args.port != 8080:
+            parser.error("Remote mode selects its own network and uses port 8080.")
+        try:
+            args.host, device = remote_endpoint()
+        except ValueError as error:
+            parser.error(str(error))
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.key = secrets.token_urlsafe(18)
         race = server.race = Race(args.car)
         addresses = socket.gethostbyname_ex(socket.gethostname())[2] if args.host == "0.0.0.0" else [args.host]
         print(race.data["mode"], flush=True)
         service = None
+        if args.remote:
+            server.pairing = Pairing()
+            print(f"Remote device number: {device}\nPairing code: {server.pairing.pin}", flush=True)
         if args.host == "0.0.0.0":
             server.pairing = Pairing()
             label = secrets.token_hex(3).upper()
@@ -265,8 +297,9 @@ def main():
                 service = advertise(addresses, server.server_port, label)
             except Exception as error:
                 print(f"mDNS unavailable: {error}", flush=True)
-        for ip in addresses:
-            print(f"http://{ip}:{server.server_port}/#{server.key}", flush=True)
+        if not args.remote:
+            for ip in addresses:
+                print(f"http://{ip}:{server.server_port}/#{server.key}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

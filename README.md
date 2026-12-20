@@ -88,7 +88,7 @@ python -m src.web --host 0.0.0.0
    reach each other on TCP port 8080. Discovery uses UDP port 38080 with
    mDNS as a fallback. On Windows, double-click **Start APEX.cmd** to
    launch the simulator with phone access after installing dependencies.
-2. Open APEX RC 1.2. Match the dashboard name shown on both screens,
+2. Open APEX RC 1.3. Match the dashboard name shown on both screens,
    enter the six-digit code printed by the server and tap **Connect**.
    If discovery fails, check the server and try **Search again**.
    Networks with client isolation may require switching to another private Wi-Fi.
@@ -99,6 +99,27 @@ python -m src.web --host 0.0.0.0
    Steering at 50% is straight. Speed is a controller request, not measured velocity.
 4. Press Ctrl+C on the laptop to shut down. Each launch creates a fresh key.
    For a laptop-only simulation use `python -m src.web`.
+
+### Different Wi-Fi networks or mobile data
+
+1. Install [Tailscale](https://tailscale.com/download) on Windows and Android.
+   Sign in to the same private Tailscale network and connect both devices.
+   Both need internet access. The phone must be able to reach the laptop on
+   TCP port 8080 through Tailscale. No public port forwarding is needed.
+2. Double-click **Start APEX Remote.cmd** on Windows (or run
+   `python -m src.web --remote`). This starts the simulator and listens
+   only on the laptop's Tailscale IPv4 address.
+3. In APEX RC, tap **Use mobile data / different Wi-Fi**. Enter the
+   seven-digit device number and six-digit pairing code shown by the laptop.
+   Tap **Connect**. The phone remembers the device number after pairing.
+   The number identifies the laptop. Keep the pairing code private.
+4. After a server restart, press Back and use the fresh pairing code.
+   Use **Switch to nearby Wi-Fi** to return to local discovery.
+
+Video uses mobile data. A slow connection can trigger the existing stop
+timeout. Keep the laptop online even when connected to the car's Wi-Fi.
+For physical trials, use `python -m src.web --remote --car` only while
+standing near the car with a way to shut off power. Test in simulation first.
 
 ### Physical car
 
