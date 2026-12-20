@@ -32,41 +32,8 @@ def send_command(sock, steering=NEUTRAL, throttle=NEUTRAL):
     sock.sendto(packet, CAR_ADDRESS)
 
 
-def corner_dashes(dashes, edges, height):
-    """Confirm a sharp turn from regularly spaced ink between two boundaries."""
-    for start in sorted(dashes, key=lambda p: -p[1]):
-        if start[1] < height * .93 or abs(start[0] / ANALYSIS_WIDTH - .5) > .25:
-            continue
-        for sign in (-1, 1):
-            chain = [start]
-            while len(chain) < 6:
-                x, y = chain[-1]
-                choices = [(u, v) for u, v in dashes
-                           if 18 <= sign * (u - x) <= 45 and 1 < y - v <= 18
-                           and v > .80 * height]
-                if not choices:
-                    break
-                chain.append(min(choices, key=lambda p: math.dist(p, (x, y))))
-            if len(chain) < 5 or start[1] - chain[-1][1] < .09 * height:
-                continue
-            for a, b in combinations(edges, 2):
-                rows = sorted(a.keys() & b.keys())
-                if len(rows) < 3:
-                    continue
-                hits = 0
-                for x, y in chain:
-                    if not rows[0] <= y <= rows[-1] + 6:
-                        continue
-                    lo, hi = sorted(np.interp(y, rows, [edge[r] for r in rows]) for edge in (a, b))
-                    if .50 * ANALYSIS_WIDTH < hi - lo < .82 * ANALYSIS_WIDTH and abs(x - (lo + hi)/2) < .18 * (hi - lo):
-                        hits += 1
-                if hits >= 4:
-                    return chain
-    return []
-
-
 def find_drawn_lane(frame, previous=()):
-    """Acquire the lane using a dash, then track both ink edges through dash gaps."""
+    """Follow the midpoint of two continuous black boundaries enclosing the car."""
     height = round(frame.shape[0] * ANALYSIS_WIDTH / frame.shape[1])
     small = cv2.resize(frame, (ANALYSIS_WIDTH, height), interpolation=cv2.INTER_AREA)
     top = round(0.70 * height)
@@ -74,13 +41,11 @@ def find_drawn_lane(frame, previous=()):
     gray = cv2.cvtColor(road, cv2.COLOR_BGR2GRAY)
     mask = ((road[:, :, 2] < 85) & (gray < 75)).astype(np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    _, labels, boxes, centers = cv2.connectedComponentsWithStats(mask)
-    dashes = []
+    _, labels, boxes, _ = cv2.connectedComponentsWithStats(mask)
     edges = []
     rows = [round(fraction * height) for fraction in
             (0.99, 0.96, 0.93, 0.90, 0.87, 0.84, 0.81, 0.78, 0.75, 0.72)]
     for label, (x, y, width, thickness, area) in enumerate(boxes[1:], 1):
-        cx, cy = centers[label]
         if thickness >= 0.08 * height and area >= 65:
             samples = {}
             for row in rows:
@@ -94,78 +59,43 @@ def find_drawn_lane(frame, previous=()):
                     samples[row] = points.mean()
             if len(samples) >= 3:
                 edges.append(samples)
-        if x == 0 or x + width == ANALYSIS_WIDTH or y == 0:
-            continue
-        if 8 <= area <= 300 and 3 <= width <= 48 and 2 <= thickness <= 48:
-            dashes.append((cx, cy + top))
 
-    best_path, best_score = [], math.inf
+    candidates = []
     for first, second in combinations(edges, 2):
         shared = sorted(first.keys() & second.keys(), reverse=True)
-        # Near the apex, perspective can widen the closest rows beyond the
-        # lane model. Keep the supported part of the same two boundaries.
-        while shared and abs(first[shared[0]] - second[shared[0]]) > 0.60 * ANALYSIS_WIDTH:
-            shared.pop(0)
-        while shared and abs(first[shared[-1]] - second[shared[-1]]) > 0.68 * ANALYSIS_WIDTH:
-            shared.pop()
-        if len(shared) < 3 or shared[0] - shared[-1] < 0.08 * height:
+        if not shared or shared[0] < .90 * height:
             continue
-        a, b = (np.asarray([edge[row] for row in shared]) for edge in (first, second))
-        widths = np.abs(b - a)
-        if min(widths) < 22 or max(widths) > 0.68 * ANALYSIS_WIDTH:
+        if first[shared[0]] > second[shared[0]]:
+            first, second = second, first
+        # Both lines must surround the car in the foreground. Never use
+        # two stripes from an adjacent lane or steer from just one edge.
+        if not first[shared[0]] < .47 * ANALYSIS_WIDTH < .53 * ANALYSIS_WIDTH < second[shared[0]]:
             continue
-        if np.any((a < b) != (a[0] < b[0])):
-            continue
-        middle = (a + b) / 2
-        dash_error = math.inf
-        matched_rows = []
-        for x, y in dashes:
-            if not shared[-1] - 0.06 * height <= y <= shared[0] + 8:
-                continue
-            center = np.interp(y, shared[::-1], middle[::-1])
-            width = np.interp(y, shared[::-1], widths[::-1])
-            error = abs(x - center) / width
-            if error <= 0.15 and shared[-1] <= y <= shared[0] + 4:
-                matched_rows.append(y)
-            dash_error = min(dash_error, error)
-        if max(widths) > 0.60 * ANALYSIS_WIDTH and (
-            len(matched_rows) < 2 or max(matched_rows) - min(matched_rows) < 8
-        ):
-            continue
-        # A bend can make the lane look wider higher in the image. Require a
-        # visible dash before accepting that geometry.
-        if widths[-1] >= widths[0] and dash_error > 0.20:
-            continue
-        score = dash_error
-        if previous:
-            prev_x, prev_y = np.asarray(previous).T
-            sample_rows = np.asarray(shared)
-            common = (prev_y[-1] <= sample_rows) & (sample_rows <= prev_y[0])
-            if np.count_nonzero(common) >= 2:
-                expected = np.interp(sample_rows[common], prev_y[::-1], prev_x[::-1])
-                drift = abs(middle[common] - expected) / widths[common]
-                if max(drift) <= 0.22:
-                    score = min(score, 0.06 + float(np.mean(drift)))
-        if score <= 0.20 and score < best_score:
-            best_score = score
-            best_path = list(zip(middle.tolist(), shared))
-    # A tight corner can carry one boundary out of view. Extend only an
-    # established lane with a continuous chain of painted center dashes.
-    if best_path and best_path[-1][1] > 0.80 * height:
-        extension = []
-        x, y = best_path[-1]
-        direction = np.sign(x - best_path[0][0])
-        while direction and len(extension) < 4:
-            candidates = [(u, v) for u, v in dashes
-                          if 0.78 * height < v < y - 1 and y - v < 17
-                          and max(3, y - v) < direction * (u - x) < 37]
-            if not candidates:
+        path = []
+        for y in shared:
+            left, right = first[y], second[y]
+            width = right - left
+            if not .09 * ANALYSIS_WIDTH <= width <= .82 * ANALYSIS_WIDTH:
                 break
-            x, y = min(candidates, key=lambda p: math.dist(p, (x, y)))
-            extension.append((x, y))
-        if len(extension) >= 3:
-            best_path.extend(extension)
-    return height, best_path or corner_dashes(dashes, edges, height)
+            if path:
+                last = path[-1][1]
+                dy = last - y
+                if (dy > .065 * height or abs(left - first[last]) > 5 * dy
+                        or abs(right - second[last]) > 5 * dy
+                        or abs(width - (second[last] - first[last])) > 4 * dy):
+                    break
+            path.append((float(left + right) / 2, y))
+        if len(path) < 4 or path[0][1] - path[-1][1] < .08 * height:
+            continue
+        if previous:
+            px, py = np.asarray(previous).T
+            errors = [abs(x - np.interp(y, py[::-1], px[::-1])) / (second[y] - first[y])
+                      for x, y in path if py[-1] <= y <= py[0]]
+            if len(errors) < 2 or max(errors) > .25:
+                continue
+        candidates.append(path)
+    # Ambiguous markings should stop the car rather than select a road at random.
+    return height, candidates[0] if len(candidates) == 1 else []
 
 
 def road_steering(path, frame_width):
@@ -177,7 +107,9 @@ def road_steering(path, frame_width):
     # Compensate for right drift on the practice car. Use the heading only
     # when the far end continues well past center into the same turn.
     turn = 3 * offset - 0.15
-    if abs(far[0] / frame_width - 0.5) > 0.12 and heading * offset > 0:
+    far_offset = far[0] / frame_width - 0.5
+    if ((abs(heading) > 1.1 and far_offset * heading > 0.04)
+            or (abs(far_offset) > 0.12 and heading * offset > 0)):
         turn = 0.90 * heading + 0.75 * (2 * near[0] / frame_width - 1)
     return 50 + 50 * max(-1, min(1, turn))
 

@@ -202,13 +202,13 @@ Pass an RTSP address after `--live` if your car uses a different one. Press Q or
 
 ## Follow the drawn road with the physical car
 
-Lay the track flat on a clear floor. Place the car over the center dashes and point it along the lane. Start with a short trial. The drive mode is tuned for the dark dashes on the yellow practice sheet and uses the course starter's steering range.
+Lay the track flat on a clear floor. Center the car between the two continuous black lines and point it along the lane. Start with a short trial. The physical controller follows the midpoint between those lines on a light surface. Center dashes are optional.
 
 ```powershell
 .\.venv\Scripts\python.exe drive.py --seconds 1 --preview
 ```
 
-The car waits for a centered lane before sending forward commands. Steering uses the direction of the road ahead, and both road edges support tracking between dashes. On lane loss the program sends neutral commands immediately and ends the run if the view does not recover within a quarter second. Press Q or Escape to stop. A stalled camera or the time limit ends the run.
+The car waits for a centered lane before sending forward commands. It needs both road edges to steer. On lane loss the program sends neutral commands immediately and ends the run if the view does not recover within a quarter second. Press Q or Escape to stop. A stalled camera or the time limit ends the run.
 
 ## Simulator review
 

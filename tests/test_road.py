@@ -3,29 +3,33 @@ import unittest
 import cv2
 import numpy as np
 
-from drive import corner_dashes, find_drawn_lane, road_steering
+from drive import find_drawn_lane, road_steering
 
 
 class DrawnRoadTests(unittest.TestCase):
-    def test_tight_corner_both_directions(self):
-        dashes = [(141, 232), (170, 219), (208, 214), (243, 211), (275, 207), (308, 202)]
-        edges = [{228: 28, 221: 41, 214: 53, 207: 68, 200: 102},
-                 {228: 328, 221: 347, 214: 366, 207: 386, 200: 403}]
-        self.assertFalse(corner_dashes(dashes, edges[:1], 238))
-        self.assertFalse(corner_dashes(dashes[:4], edges, 238))
-        for expected in (100, 0):
-            path = corner_dashes(dashes, edges, 238)
-            self.assertEqual(path, dashes)
-            self.assertEqual(road_steering(path, 424), expected)
-            dashes = [(423-x, y) for x, y in dashes]
-            edges = [{y: 423-x for y, x in e.items()} for e in edges]
-
-    def test_stop_without_markings_or_center_dashes(self):
+    def test_two_solid_lines_without_dashes(self):
         frame = np.full((238, 424, 3), 180, np.uint8)
         self.assertFalse(find_drawn_lane(frame)[1])
-        cv2.line(frame, (55, 237), (140, 167), (0, 0, 0), 6)
-        cv2.line(frame, (290, 237), (416, 167), (0, 0, 0), 6)
+        cv2.line(frame, (85, 237), (155, 167), (0, 0, 0), 5)
         self.assertFalse(find_drawn_lane(frame)[1])
+        cv2.line(frame, (339, 237), (269, 167), (0, 0, 0), 5)
+        _, path = find_drawn_lane(frame)
+        self.assertGreaterEqual(len(path), 8)
+        self.assertTrue(all(abs(x - 212) < 1 for x, _ in path))
+        for y in (180, 200, 220):
+            cv2.line(frame, (230, y), (230, y+7), (0, 0, 0), 3)
+        self.assertEqual(find_drawn_lane(frame)[1], path)
+        frame[:, 250:] = 180
+        self.assertFalse(find_drawn_lane(frame, path)[1])
+
+    def test_tight_corner_both_directions(self):
+        frame = np.full((238, 424, 3), 180, np.uint8)
+        cv2.line(frame, (20, 237), (135, 180), (0, 0, 0), 5)
+        cv2.line(frame, (305, 237), (423, 196), (0, 0, 0), 5)
+        for image, direction in [(frame, 1), (cv2.flip(frame, 1), -1)]:
+            _, path = find_drawn_lane(image)
+            self.assertTrue(path)
+            self.assertGreater(direction * (road_steering(path, 424) - 50), 25)
 
     def test_follow_bend_and_recenter(self):
         bend = [(161, 236), (181, 228), (197, 221), (215, 214),
