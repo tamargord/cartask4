@@ -2,7 +2,7 @@
 
 ## Live simulator
 
-Extract the project and double-click **Start Live Simulator.cmd** on Windows with Python 3.14. First launch needs internet for setup. The simulated car starts driving when the dashboard opens. Blue and green show the detected edges, yellow marks the center and pink shows the steering path. The preview runs without recording while the tab stays visible. Stop to choose a different track, enable driving and click Start simulation.
+Extract the project and double-click **Start Live Simulator.cmd** on Windows with Python 3.14. First launch needs internet for setup. The simulated car starts driving when the dashboard opens. Blue and green show the detected edges, yellow marks the center and pink shows the steering path. The preview runs without recording while the tab stays visible. Stop to choose a different track, and click Start simulation.
 
 ## Drive the RC car on Windows
 
@@ -10,7 +10,7 @@ Extract the project and double-click **Start Live Simulator.cmd** on Windows wit
 
 ### Web dashboard
 
-Double-click **Start APEX Car.cmd**. Wait for the live camera view, check **Enable autonomous driving**, then click **Drive continuously** and confirm. Keep the tab visible. Click **Emergency stop** to end the run. Use only one controller at a time.
+Double-click **Start APEX Car.cmd**. Place the car on a clear marked track. When the live view shows **Ready to drive**, click **Drive car** once. This starts real driving with no time limit by default. Timed runs are in **Driving settings**. Keep the tab visible. Click **Emergency stop** or press **Esc** to end the run. Use only one controller at a time.
 
 ### Terminal preview
 

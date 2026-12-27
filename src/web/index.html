@@ -53,12 +53,23 @@ summary{cursor:pointer;font-weight:600}
 figcaption{display:flex;gap:16px;flex-wrap:wrap;font:13px system-ui;color:#cad2d8;margin:12px 0}
 figcaption span:before{content:"";display:inline-block;width:16px;height:3px;background:var(--ink);vertical-align:middle;margin-right:6px}
 figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:block}
+footer{gap:12px}
+footer button{min-height:64px;touch-action:manipulation}
+#start:enabled:hover{background:#dbff8b}
+#stop:hover{background:#ff8580}
+#hint{margin:0 0 10px}
+#alert:empty{display:none}
+@media(min-width:900px){footer{top:0;bottom:auto;padding:10px 0;border:0}}
+@media(max-width:899px){footer{top:auto;bottom:0}}
 </style>
 <main>
 <header><strong>APEX</strong><span id="link">Connecting</span></header>
 <div id="mode">Race control</div><h1 id="phase">Waiting for feed</h1>
 <figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"><figcaption><span style="--ink:#1464ff">Left edge</span><span style="--ink:#2ddc2d">Right edge</span><span style="--ink:#fff500">Road center</span><span style="--ink:#f59bf5">Steering path</span></figcaption></figure>
 <aside>
+<p id="alert" role="alert"></p><p id="hint"></p>
+<footer><button id="start" disabled>Start race</button><button id="stop">Emergency stop</button></footer>
+
 <section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
 <progress id="progress" value="0" max="60"></progress>
 <article>
@@ -66,16 +77,15 @@ figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:bloc
 <div><small>Speed command</small><b id="speed">—</b><meter id="power" min="0" max="100" value="0"></meter></div>
 </article>
 <div id="live" aria-live="polite"></div>
+<details id="settings"><summary>Driving settings</summary>
 <fieldset id="setup">
-<label>Enable autonomous driving<input id="enable" type="checkbox"></label>
+
 <label>Controller<select id="algorithm"><option value="pursuit">Adaptive Pure Pursuit</option><option value="pd">PD baseline</option></select></label>
 <label id="course">Track<select id="layout"><option value="practice">Practice</option><option value="compact">Compact</option><option value="paper">Paper</option><option value="paper-dec25">Paper · Dec 25</option></select></label>
 <label id="opt">Use tuned simulation preset<input type="checkbox" id="tuned"></label>
 <details><summary>Controller settings</summary><p>Blank fields use the selected preset.</p><div id="params"></div></details>
 <label>Race duration<select id="limit"><option value="1">1 sec</option><option value="5">5 sec</option><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></label>
-</fieldset>
-<p id="alert" role="alert"></p><p id="hint"></p>
-<footer><button id="start" disabled>Start race</button><button id="stop">Emergency stop</button></footer>
+</fieldset></details>
 <details id="history"><summary>Race results and downloads</summary><div id="results"></div></details>
 </aside>
 </main>
@@ -128,7 +138,7 @@ function render(s){
  if(initial&&!real)el('limit').add(new Option('Live preview','live'),0)
  if(initial&&real)el('limit').add(new Option('Continuous','continuous'),0)
  const timed=real&&s.laps==null&&s.limit!=null
- if(active&&!s.active){el('enable').checked=false;if(el('history').open)historyList()}
+ if(active&&!s.active&&el('history').open)historyList()
  active=s.active
  el('setup').disabled=active||busy
  el('course').hidden=el('opt').hidden=real
@@ -136,7 +146,8 @@ function render(s){
  el('link').textContent='● Connected'
  el('link').className='online'
  el('mode').textContent=s.mode
- el('phase').textContent=s.phase
+ const ready=real&&s.phase==='Road detected'&&!!s.image
+ el('phase').textContent=ready?'Ready to drive':real&&active?(s.phase==='Starting'?'Checking camera':'Driving'):s.phase
  el('empty').hidden=!!s.image
  el('feed').hidden=!s.image
  if(s.image)el('feed').src='data:image/jpeg;base64,'+s.image
@@ -150,16 +161,20 @@ function render(s){
  el('turn').value=s.wheel
  el('speed').textContent=s.speed+'%'
  el('power').value=s.speed
+ if(initial&&!real)el('settings').open=true
  const autoplay=initial&&!real&&!active&&s.image&&!document.hidden
  if(initial||active)el('limit').value=autoplay?'live':(s.limit??(real?'continuous':'live'))
  initial=false
  el('limit').disabled=active||busy
- el('start').disabled=active||busy||!s.image||!el('enable').checked
- el('start').textContent=real?(el('limit').value==='continuous'?'Drive continuously':'Start car'):(el('limit').value==='live'?'Start simulation':'Start race')
+ el('start').disabled=active||busy||!s.image||(real&&!ready)
+ el('start').textContent=real?(active?'Drive active':el('limit').value==='continuous'?'Drive car':'Drive for '+el('limit').value+'s'):(el('limit').value==='live'?'Start simulation':'Start race')
  el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':'')
- el('hint').textContent=real?'Use a clear, marked RC track. Keep this tab visible and stay near the car. Emergency stop ends the run.':'Simulation only. Stop to change tracks or start a timed recording.'
+ el('hint').textContent=!real?'Simulation only. Stop to change tracks in Driving settings.':
+  active?'Keep this tab visible. Press Emergency stop or Esc to stop.':
+  !ready?'Place the car on a clear, marked track with both edges in view.':
+  'Drive car starts the real car immediately. Stay nearby and keep this tab visible.'
  el('stop').textContent=real?'Emergency stop':'Stop simulation'
- if(autoplay){el('enable').checked=true;command('start')}
+ if(autoplay)command('start')
 }
 async function update(action){
  const id=++serial
@@ -188,14 +203,17 @@ async function command(action){
  busy=false
 }
 el('start').onclick=()=>{
- if(!el('enable').checked)return
- const duration=el('limit').value
- const until=duration==='continuous'?'without a time or lap limit':'for up to '+duration+' seconds'
- if(!real||confirm('Start the physical car '+until+'? Confirm the track is clear and keep this tab visible.'))command('start')
+ if(!active&&!busy&&!document.hidden&&!el('start').disabled)command('start')
 }
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&!event.repeat)command('stop')
+})
 el('stop').onclick=()=>command('stop')
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden&&active)request('leave',true).catch(()=>{})
+ if(document.hidden){
+  el('start').disabled=true
+  if(active||busy)request('leave',true).catch(()=>{})
+ }
 })
 poll()
 </script>
