@@ -1,4 +1,4 @@
-﻿"""Local phone dashboard. Run with python -m src.web."""
+"""Local phone dashboard. Run with python -m src.web."""
 import argparse
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,16 +12,22 @@ from pathlib import Path
 import secrets
 import socket
 from threading import Event, Lock, Thread
-from time import monotonic, sleep
+from time import monotonic
 
 import cv2
 import drive
-from simulator import Camera, Car, Controller, FPS, SUBSTEPS, TRACKS, Track, annotate
+import rc_race
+import re
+import zipfile
+import tempfile
+from simulator import Camera, Car, TRACKS, Track
 
 
 class Race:
     def __init__(self, physical):
         self.physical = physical
+        self.cfg = rc_race.settings(physical)
+        self.layout = 'practice'
         self.lock = Lock()
         self.stop = Event()
         self.closing = False
@@ -29,7 +35,7 @@ class Race:
         self.reason = ""
         self.last_image = 0
         self.data = dict(mode="Physical car" if physical else "Simulation", phase="Connecting",
-                         elapsed=0, wheel=50, speed=0, laps=None, image="", limit=1 if physical else 60)
+                         elapsed=0, wheel=50, speed=0, laps=None, image="", limit=None if physical else 60)
         self.frames = None
         if physical:
             self.frames = drive.LiveFrames()
@@ -37,8 +43,8 @@ class Race:
             Thread(target=self.preview, daemon=True).start()
         else:
             self.track = Track(*TRACKS["practice"])
-            self.camera = Camera(self.track)
-            self.publish(self.camera.render(self.new_car()), [], 50, 0, 0, "Ready", 0)
+            self.camera = Camera(self.track, focal=175.)
+            self.data.update(image=encode(self.camera.render(self.new_car())),phase="Ready",laps=0)
 
     def new_car(self):
         return Car(self.track.straight / 2, -self.track.radius, 0)
@@ -54,19 +60,6 @@ class Race:
                 else:
                     self.data.update(image=encode(latest[1]), phase="Ready")
 
-    def publish(self, frame, path, wheel, speed, elapsed, phase, laps=None):
-        display = frame.copy()
-        if phase != "Ready":
-            annotate(display, path, wheel, speed)
-        image = encode(display)
-        with self.lock:
-            self.data.update(image=image, wheel=round(wheel), speed=round(speed),
-                             elapsed=round(elapsed, 2), phase=phase, laps=laps)
-
-    def observe(self, timestamp, frame, path, wheel, speed, elapsed, phase):
-        if timestamp - self.last_image >= .08:
-            self.last_image = timestamp
-            self.publish(frame, path, wheel, speed, elapsed, phase)
 
     def cancel(self, reason):
         with self.lock:
@@ -79,11 +72,22 @@ class Race:
             self.cancel("Phone connection lost")
         return self.stop.is_set()
 
-    def action(self, action, owner, limit):
+    def action(self, action, owner, limit, options=None):
         with self.lock:
             if action == "/start":
-                if self.closing or self.run or not self.data["image"] or not owner or limit not in (1, 5, 15, 30, 60):
+                if self.closing or self.run or not self.data["image"] or not owner or not (limit in (1, 5, 15, 30, 60) or (self.physical and limit is None)):
                     raise ValueError
+                options = options or {}
+                method = options.get("algorithm","pursuit")
+                layout = options.get("layout","practice")
+                if method not in ("pd","pursuit") or layout not in (*TRACKS,"paper","paper-dec25"):
+                    raise ValueError
+                values = {}
+                for name in ("near","far","top","corner","smoothing","gain","rate","kp","kd","threshold"):
+                    if name in options:
+                        values[name] = float(options[name])
+                self.cfg = rc_race.settings(self.physical,method,options.get("tuned"),values)
+                self.layout = layout
                 self.run = owner
                 self.beat = monotonic()
                 self.reason = ""
@@ -111,47 +115,34 @@ class Race:
             self.run = None
             self.stop.clear()
 
+    def display(self, frame, cmd, elapsed, laps, latency, fps):
+        if elapsed-self.last_image < .075 and elapsed >= self.last_image:
+            return
+        self.last_image = elapsed
+        image = encode(frame)
+        with self.lock:
+            self.data.update(image=image,phase="Racing",wheel=round(cmd.wheel),
+                             speed=round(cmd.speed),elapsed=round(elapsed,2),laps=laps,
+                             confidence=round(100*cmd.lane.confidence) if cmd.lane else 0,
+                             latency=round(latency*1000,1),fps=round(fps,1))
+
+    def session(self, limit, frames):
+        self.last_image = -1
+        result,folder = rc_race.run(self.cfg,limit,self.layout,frames,self.display,self.cancelled)
+        with self.lock:
+            self.data.update(laps=result["laps"],recording=folder.name)
+        return result["status"]
+
     def hardware(self, limit):
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(drive.COMMAND_PERIOD)
-            try:
-                return drive.follow_lane(sock, self.frames, limit, False,
-                                         observe=self.observe, cancelled=self.cancelled)
-            finally:
-                failures = 0
-                for _ in range(10):
-                    try:
-                        drive.send_command(sock)
-                    except OSError:
-                        failures += 1
-                    sleep(drive.COMMAND_PERIOD)
-                if failures:
-                    raise OSError("Neutral command delivery uncertain. Check the car immediately.")
+        if self.frames.error:
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+                sock.settimeout(drive.COMMAND_PERIOD)
+                rc_race.neutral(sock)
+            raise ValueError(str(self.frames.error))
+        return self.session(limit,self.frames)
 
     def simulate(self, limit):
-        car, controller = self.new_car(), Controller()
-        track = self.track
-        position, _ = track.coordinates(car.x, car.y)
-        distance = 0
-        start = monotonic()
-        for i in range(limit * FPS):
-            if self.cancelled():
-                return "Stopped"
-            frame = self.camera.render(car)
-            path, wheel, speed = controller.update(frame)
-            if not path:
-                return "Lane lost"
-            for _ in range(SUBSTEPS):
-                car.step(wheel, speed, 1 / (FPS * SUBSTEPS))
-                if track.clearance(car.x, car.y) < 0:
-                    return "Left lane"
-            current, _ = track.coordinates(car.x, car.y)
-            distance += (current - position + track.length / 2) % track.length - track.length / 2
-            position = current
-            elapsed = (i + 1) / FPS
-            self.publish(frame, path, wheel, speed, elapsed, "Racing", int(distance / track.length))
-            self.stop.wait(max(0, start + elapsed - monotonic()))
-        return "Time limit reached"
+        return self.session(limit,None)
 
 
 def encode(frame):
@@ -232,12 +223,46 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if not secrets.compare_digest(self.headers.get("X-Key", ""), self.server.key):
             return self.send_error(403)
+        if self.path == "/history":
+            rows = []
+            for path in sorted(Path("output/races").glob("*/summary.json"),reverse=True)[:20]:
+                try:
+                    summary = json.loads(path.read_text())
+                    config = json.loads((path.parent/"config.json").read_text())
+                    rows.append(dict(id=path.parent.name,mode=config["mode"],
+                                     algorithm=config["controller"]["algorithm"],summary=summary))
+                except (OSError,KeyError,ValueError):
+                    continue
+            return self.reply(json.dumps(rows).encode(),"application/json")
+        if self.path == "/download":
+            name = self.headers.get("X-Race","")
+            if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}",name):
+                return self.send_error(404)
+            folder = Path("output/races")/name
+            if not (folder/"summary.json").is_file():
+                return self.send_error(404)
+            with tempfile.TemporaryFile() as out:
+                with zipfile.ZipFile(out,"w") as z:
+                    for item in ("config.json","summary.json","commands.csv","fpv.mp4","overlay.mp4"):
+                        if (folder/item).is_file():
+                            z.write(folder/item,item)
+                self.send_response(200)
+                self.send_header("Content-Type","application/zip")
+                self.send_header("Content-Length",str(out.tell()))
+                self.end_headers()
+                out.seek(0)
+                shutil.copyfileobj(out,self.wfile)
+            return
         if self.path not in ("/state", "/start", "/stop", "/leave"):
             return self.send_error(404)
         try:
-            data = self.server.race.action(self.path, self.headers.get("X-Owner"),
-                                           int(self.headers.get("X-Limit", "0")))
-        except ValueError:
+            options = json.loads(self.headers.get("X-Options","{}")) if self.path=="/start" else {}
+            if not isinstance(options,dict):
+                raise ValueError
+            duration = self.headers.get("X-Limit", "0")
+            limit = None if duration == "continuous" else int(duration)
+            data = self.server.race.action(self.path, self.headers.get("X-Owner"), limit, options)
+        except (TypeError,ValueError,OSError,OverflowError):
             return self.send_error(409)
         self.reply(json.dumps(data).encode(), "application/json")
 

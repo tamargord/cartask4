@@ -4,6 +4,12 @@
 
 [Download the continuous-drive ZIP](https://github.com/tamargord/cartask4/archive/refs/heads/continuous-drive.zip) and extract all files. Use Python 3.14 and save the car's Wi-Fi profile (WL_FPV_CAR_98889910) in Windows first. Stay online for the first launch so setup can install camera packages.
 
+### Web dashboard
+
+Double-click **Start APEX Car.cmd**. Wait for the live camera view, check **Enable autonomous driving**, then click **Drive continuously** and confirm. Keep the tab visible. Click **Emergency stop** to end the run. Use only one controller at a time.
+
+### Terminal preview
+
 Double-click **Race continuous.cmd**. Place the car on a clear, marked closed track, then press **Y** to start. Stay with the car. Press **Q** or **Esc** in the preview to stop. The driver continues across laps while tracking is reliable. Camera or tracking faults can end the run. This controller is designed for the project's RC track.
 
 Run `"Race continuous.cmd" --check` to test setup without connecting to the car.
