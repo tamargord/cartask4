@@ -32,6 +32,7 @@ class Settings:
     throttle_max: int = 18
     straight_boost_only: bool = False
     anticipate_left: bool = False
+    bend_approach: bool = False
     protect_borders: bool = False
     extend_borders: bool = False
     camera_delay: float = .04
@@ -497,6 +498,21 @@ def bend_preview(rows, anchor, width):
     return float(sign*np.clip((abs(shift.mean())-.13)/.15,0,1))
 
 
+def bend_demand(lane):
+    """Signed approach severity from the measured heading of both borders."""
+    if lane.inferred or lane.confidence < .8 or len(lane.center) < 10:
+        return 0.
+    x,z = lane.center.T
+    span = z[-1]-z[0]
+    if span <= 0:
+        return 0.
+    side = np.sign(x[-1]-x[0])
+    if np.any(side*np.diff(x) < -.008):
+        return 0.
+    slope = min(side*(edge[-1,0]-edge[0,0])/span for edge in (lane.left,lane.right))
+    return float(side*np.clip((slope-.14)/.22,0,1))
+
+
 def tightening_left(lane, turn):
     """Bounded steering lead when both borders bend more sharply ahead."""
     if (turn>=0 or lane.inferred or lane.confidence<.85 or lane.clearance<.16
@@ -706,6 +722,11 @@ class Pilot:
             lead = drift_lead(lane,turn,self.drift_weights)
         if (c.anticipate_left and self.preview is not None and self.bend_frames>=4):
             lead = max(-4.,lead+tightening_left(lane,turn))
+        approach = c.bend_approach and c.algorithm=='pursuit'
+        demand = bend_demand(lane) if approach else 0.
+        if demand*turn>0 and lane.clearance>.16 and abs(lane.error)<.11:
+            # Bound the combined correction even with drift compensation.
+            lead = float(np.clip(lead+3*demand,-4,4))
         delta = c.trim+50*gain*turn+12*self.preview_bias+lead+50-prev.wheel
         if c.protect_borders and c.algorithm=='pursuit':
             requested = float(np.clip(prev.wheel+delta,0,100))
@@ -714,7 +735,13 @@ class Pilot:
                 delta = protected-prev.wheel
         cmd.wheel = float(np.clip(prev.wheel+np.clip(c.smoothing*delta,-c.rate*dt,c.rate*dt),0,100))
         cmd.curvature = tan(radians(c.lock)*(cmd.wheel-50-c.trim)/50)/c.wheelbase
-        load = max(risk,abs(cmd.wheel-50)/50,1-lane.clearance/(c.width/2-c.body_radius),
+        steering_load = abs(cmd.wheel-50)/50
+        if approach:
+            # Trim shifts straight ahead and leaves unequal travel to each stop.
+            center = 50+c.trim
+            travel = center if cmd.wheel<center else 100-center
+            steering_load = max(abs(cmd.wheel-center)/travel,abs(demand))
+        load = max(risk,steering_load,1-lane.clearance/(c.width/2-c.body_radius),
                    1-lane.confidence, min(1.,(age+c.radio_delay)/c.timeout))
         desired = c.top-(c.top-c.corner)*min(1.,load)
         cmd.speed = float(np.clip(desired,prev.speed-c.braking*dt,prev.speed+c.acceleration*dt))

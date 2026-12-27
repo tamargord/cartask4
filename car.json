@@ -5,5 +5,8 @@
   "far": 1.75,
   "gain": 1.45,
   "right_gain": 1.95,
+  "anticipate_left": true,
+  "bend_approach": true,
+  "throttle_min": 15,
   "throttle_max": 17
 }
