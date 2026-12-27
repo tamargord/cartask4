@@ -1,5 +1,6 @@
 """Closed-loop image-only benchmark. Truth is restricted to the evaluator."""
 import argparse
+from itertools import count
 import json
 from collections import deque
 from dataclasses import asdict, replace
@@ -38,7 +39,11 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
     position = track.coordinates(car.x,car.y)[0]
     frames,commands = deque(),deque()
     rng = np.random.default_rng(42)
-    laps,errors,speeds,wheels,times = [],[],[],[],[]
+    live = seconds is None
+    # Live preview has no recording or end-of-race statistics.
+    laps = []
+    lap_count = 0
+    errors,speeds,wheels,times = (deque(maxlen=1 if live else None) for _ in range(4))
     distance = 0.
     minimum = track.clearance(car.x,car.y)
     status = 'Time limit reached'
@@ -46,7 +51,7 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
     start = perf_counter()
     lag,radio = round(cfg.camera_delay*FPS),round(cfg.radio_delay*FPS)
     elapsed = 0.
-    for i in range(round(seconds*FPS)):
+    for i in (count() if live else range(round(seconds*FPS))):
         now = i/FPS
         if cancel():
             status = 'Stopped'
@@ -73,7 +78,7 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
                 motion = commands.popleft()
             wheels.append(cmd.wheel)
             if publish:
-                publish(image,cmd,pilot,now,len(laps),times[-1],FPS)
+                publish(image,cmd,pilot,now,lap_count,times[-1],FPS)
             if not cmd.speed:
                 if status.startswith('Time'):
                     status = 'Video stalled' if lag/FPS>=cfg.timeout else 'Lane lost'
@@ -90,10 +95,14 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
         if minimum<0:
             status = 'Left lane'
             break
-        if distance >= (len(laps)+1)*track.length:
-            laps.append(elapsed)
+        if distance >= (lap_count+1)*track.length:
+            lap_count += 1
+            if not live:
+                laps.append(elapsed)
         if realtime:
             sleep(max(0,start+elapsed-perf_counter()))
+    if live:
+        return dict(status=status,seconds=elapsed,laps=lap_count)
     return dict(layout=layout,algorithm=cfg.algorithm,status=status,seconds=elapsed,
                 laps=len(laps),lap_times=np.diff([0]+laps).round(3).tolist(),
                 mean_lap_s=laps[-1]/len(laps) if laps else None,departures=int(minimum<0),

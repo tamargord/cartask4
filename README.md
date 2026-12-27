@@ -1,5 +1,9 @@
 # The Amazing Race – Autonomous RC Car
 
+## Live simulator
+
+Extract the project and double-click **Start Live Simulator.cmd** on Windows with Python 3.14. First launch needs internet for setup. The simulated car starts driving when the dashboard opens. Blue and green show the detected edges, yellow marks the center and pink shows the steering path. The preview runs without recording while the tab stays visible. Stop to choose a different track, enable driving and click Start simulation.
+
 ## Drive the RC car on Windows
 
 [Download the continuous-drive ZIP](https://github.com/tamargord/cartask4/archive/refs/heads/continuous-drive.zip) and extract all files. Use Python 3.14 and save the car's Wi-Fi profile (WL_FPV_CAR_98889910) in Windows first. Stay online for the first launch so setup can install camera packages.

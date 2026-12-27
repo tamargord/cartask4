@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 
-def draw(frame, cmd, ground, elapsed, laps, latency, fps):
+def draw(frame, cmd, ground, elapsed, laps, latency, fps, *, labels=True):
     img = frame.copy()
     h,w = img.shape[:2]
     def line(coords,color,thickness=3):
@@ -34,6 +34,8 @@ def draw(frame, cmd, ground, elapsed, laps, latency, fps):
             line(xy,(245,155,245),2)
         pt = tuple(ground.project([cmd.target])[0].astype(int))
         cv2.circle(img,pt,7,(0,0,255),-1,cv2.LINE_AA)
+    if not labels:
+        return img
     direction = 'LEFT' if cmd.wheel<49 else 'RIGHT' if cmd.wheel>51 else 'STRAIGHT'
     conf = lane.confidence if lane else 0.
     labels = [f'{elapsed:05.1f}s   laps {laps if laps is not None else "--"}   {fps:.1f} fps   processing {latency*1000:.1f} ms',

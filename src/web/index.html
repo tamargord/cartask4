@@ -18,7 +18,7 @@ small,label,span{color:#b4bcc1;font-size:13px}
 h1{margin:3px 0 12px;font-size:28px;letter-spacing:-1px}
 figure{position:relative;background:#202629;margin:0;border-radius:16px;overflow:hidden;aspect-ratio:16/9}
 img{width:100%;height:100%;object-fit:contain}
-figure span{position:absolute;inset:45% 0;text-align:center}
+figure #empty{position:absolute;inset:45% 0;text-align:center}
 section{margin:18px 0 8px}b{display:block;font-size:23px;margin-top:3px}
 progress{width:100%;accent-color:#c7fa55;height:9px}
 article{margin:16px 0}article div{flex:1;padding:14px;background:#1c2124;border-radius:14px}
@@ -50,11 +50,14 @@ details{margin:10px 0;padding:12px;background:#191f24;border-radius:12px}
 summary{cursor:pointer;font-weight:600}
 #results button{background:#262c31;color:#fff;display:block;text-align:left;margin:8px 0;width:100%;font-size:13px}
 @media(min-width:900px){figure{position:sticky;top:20px}footer{position:sticky;bottom:0}}
+figcaption{display:flex;gap:16px;flex-wrap:wrap;font:13px system-ui;color:#cad2d8;margin:12px 0}
+figcaption span:before{content:"";display:inline-block;width:16px;height:3px;background:var(--ink);vertical-align:middle;margin-right:6px}
+figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:block}
 </style>
 <main>
 <header><strong>APEX</strong><span id="link">Connecting</span></header>
 <div id="mode">Race control</div><h1 id="phase">Waiting for feed</h1>
-<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"></figure>
+<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"><figcaption><span style="--ink:#1464ff">Left edge</span><span style="--ink:#2ddc2d">Right edge</span><span style="--ink:#fff500">Road center</span><span style="--ink:#f59bf5">Steering path</span></figcaption></figure>
 <aside>
 <section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
 <progress id="progress" value="0" max="60"></progress>
@@ -122,6 +125,7 @@ async function request(action,keepalive=false){
 }
 function render(s){
  real=s.mode==='Physical car'
+ if(initial&&!real)el('limit').add(new Option('Live preview','live'),0)
  if(initial&&real)el('limit').add(new Option('Continuous','continuous'),0)
  const timed=real&&s.laps==null&&s.limit!=null
  if(active&&!s.active){el('enable').checked=false;if(el('history').open)historyList()}
@@ -146,13 +150,16 @@ function render(s){
  el('turn').value=s.wheel
  el('speed').textContent=s.speed+'%'
  el('power').value=s.speed
- if(initial||active)el('limit').value=s.limit??'continuous'
+ const autoplay=initial&&!real&&!active&&s.image&&!document.hidden
+ if(initial||active)el('limit').value=autoplay?'live':(s.limit??(real?'continuous':'live'))
  initial=false
  el('limit').disabled=active||busy
  el('start').disabled=active||busy||!s.image||!el('enable').checked
- el('start').textContent=real?(el('limit').value==='continuous'?'Drive continuously':'Start car'):'Start race'
+ el('start').textContent=real?(el('limit').value==='continuous'?'Drive continuously':'Start car'):(el('limit').value==='live'?'Start simulation':'Start race')
  el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':'')
- el('hint').textContent=real?'Use a clear, marked RC track. Keep this tab visible and stay near the car. Emergency stop ends the run.':'Simulation only. Steering at 50% is straight.'
+ el('hint').textContent=real?'Use a clear, marked RC track. Keep this tab visible and stay near the car. Emergency stop ends the run.':'Simulation only. Stop to change tracks or start a timed recording.'
+ el('stop').textContent=real?'Emergency stop':'Stop simulation'
+ if(autoplay){el('enable').checked=true;command('start')}
 }
 async function update(action){
  const id=++serial
@@ -172,7 +179,7 @@ async function update(action){
 }
 async function poll(){
  if(!busy&&!document.hidden)await update('state')
- setTimeout(poll,100)
+ setTimeout(poll,65)
 }
 async function command(action){
  busy=true

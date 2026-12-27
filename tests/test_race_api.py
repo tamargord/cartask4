@@ -87,3 +87,28 @@ class RaceApiTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_live_preview_moves_until_stopped(self):
+        from time import sleep
+        race = Race(False)
+        initial = race.data['image']
+        race.action('/start','viewer','live')
+        try:
+            for _ in range(45):
+                sleep(.05)
+                state = race.action('/state','viewer',0)
+                if state['elapsed'] >= .4:
+                    break
+            self.assertTrue(state['active'],state['reason'])
+            self.assertGreaterEqual(state['elapsed'],.4)
+            self.assertNotEqual(state['image'],initial)
+            self.assertGreater(state['speed'],0)
+            self.assertGreater(state['confidence'],0)
+            self.assertIsNone(state['limit'])
+        finally:
+            race.action('/stop','viewer',0)
+            race.worker.join(2)
+        self.assertFalse(race.run)
+        race.physical = True
+        with self.assertRaises(ValueError):
+            race.action('/start','viewer','live')

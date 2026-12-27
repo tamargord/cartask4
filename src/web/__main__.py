@@ -17,6 +17,7 @@ from time import monotonic
 import cv2
 import drive
 import rc_race
+from race_log import draw
 import re
 import zipfile
 import tempfile
@@ -50,6 +51,7 @@ class Race:
         return Car(self.track.straight / 2, -self.track.radius, 0)
 
     def preview(self):
+        detector = rc_race.Pilot(self.cfg, rc_race.model_for(True)).detector
         while not self.frames.stop.wait(.1):
             with self.lock:
                 if self.run:
@@ -58,7 +60,13 @@ class Race:
                 if self.frames.error or not latest or drive.perf_counter() - latest[0] > drive.MAX_FRAME_AGE:
                     self.data.update(image="", phase="Camera unavailable")
                 else:
-                    self.data.update(image=encode(latest[1]), phase="Ready")
+                    try:
+                        lane = detector.detect(latest[1],latest[0])
+                        frame = draw(latest[1],rc_race.Command(lane),detector.ground,0,None,0,0,labels=False)
+                        self.data.update(image=encode(frame),phase="Road detected" if lane else "Looking for road",
+                                         confidence=round(100*lane.confidence) if lane else 0, fps=0)
+                    except (ValueError, cv2.error, IndexError):
+                        self.data.update(image="",phase="Check camera calibration")
 
 
     def cancel(self, reason):
@@ -75,7 +83,8 @@ class Race:
     def action(self, action, owner, limit, options=None):
         with self.lock:
             if action == "/start":
-                if self.closing or self.run or not self.data["image"] or not owner or not (limit in (1, 5, 15, 30, 60) or (self.physical and limit is None)):
+                valid = limit in (1,5,15,30,60) or (limit is None if self.physical else limit == "live")
+                if self.closing or self.run or not self.data["image"] or not owner or not valid:
                     raise ValueError
                 options = options or {}
                 method = options.get("algorithm","pursuit")
@@ -92,7 +101,7 @@ class Race:
                 self.beat = monotonic()
                 self.reason = ""
                 self.stop.clear()
-                self.data.update(limit=limit, elapsed=0, phase="Starting", laps=None if self.physical else 0)
+                self.data.update(limit=None if limit=="live" else limit, elapsed=0, phase="Starting", laps=None if self.physical else 0)
                 self.worker = Thread(target=self.execute, args=(limit,), daemon=False)
                 self.worker.start()
             elif self.run and (action == "/stop" or (action == "/leave" and self.run == owner)):
@@ -121,7 +130,7 @@ class Race:
         self.last_image = elapsed
         image = encode(frame)
         with self.lock:
-            self.data.update(image=image,phase="Racing",wheel=round(cmd.wheel),
+            self.data.update(image=image,phase="Live simulation" if not self.physical and self.data["limit"] is None else "Racing",wheel=round(cmd.wheel),
                              speed=round(cmd.speed),elapsed=round(elapsed,2),laps=laps,
                              confidence=round(100*cmd.lane.confidence) if cmd.lane else 0,
                              latency=round(latency*1000,1),fps=round(fps,1))
@@ -142,6 +151,14 @@ class Race:
         return self.session(limit,self.frames)
 
     def simulate(self, limit):
+        if limit == "live":
+            self.last_image = -1
+            def publish(frame,cmd,pilot,t,laps,latency,fps):
+                if t-self.last_image >= .075:
+                    annotated = draw(frame,cmd,pilot.detector.ground,t,laps,latency,fps)
+                    self.display(annotated,cmd,t,laps,latency,fps)
+            return rc_race.simulate(self.cfg,self.layout,seconds=None,publish=publish,
+                                    cancel=self.cancelled,realtime=True)["status"]
         return self.session(limit,None)
 
 
@@ -260,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(options,dict):
                 raise ValueError
             duration = self.headers.get("X-Limit", "0")
-            limit = None if duration == "continuous" else int(duration)
+            limit = None if duration == "continuous" else "live" if duration == "live" else int(duration)
             data = self.server.race.action(self.path, self.headers.get("X-Owner"), limit, options)
         except (TypeError,ValueError,OSError,OverflowError):
             return self.send_error(409)
