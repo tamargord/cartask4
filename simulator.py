@@ -19,7 +19,7 @@ FPS = 25
 RACE_SECONDS = 60
 CAR_LENGTH, CAR_WIDTH = 0.20, 0.11
 CAR_RADIUS = math.hypot(CAR_LENGTH, CAR_WIDTH) / 2
-TRACKS = {"practice": (4.0, 1.0), "compact": (2.8, 0.75)}
+TRACKS = {"practice": (4.0, 1.0), "compact": (2.8, 0.75), "hairpin": (1.5, 0.5)}
 LANE_WIDTH = 0.66
 SUBSTEPS = 4
 

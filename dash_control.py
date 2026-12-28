@@ -116,7 +116,16 @@ class DashControl:
         if self.motion:
             lead = 0.
         demand = (1.25+lead)*k+correction
-        if abs(k)>1.6 and not inferred:
+        if self.ground.model.get('bicycle'):
+            # The simulated steering angle already maps directly to curvature.
+            # Anticipate delay by braking on the far fit, without multiplying
+            # steady-state curvature or snapping to full lock mid-corner.
+            demand = k+correction
+            if ahead*k>0 or entry:
+                risk = max(risk,min(1.,abs(self.preview)*.72))
+            if abs(k)>1.6 and not inferred:
+                mode,risk = 'Hairpin',1.
+        elif abs(k)>1.6 and not inferred:
             mode,risk = 'Hairpin',1.
             demand = np.sign(k)*max(abs(demand),np.tan(np.radians(c.lock))/c.wheelbase)
         wheel = 50+c.trim+50*np.degrees(np.arctan(demand*c.wheelbase))/c.lock

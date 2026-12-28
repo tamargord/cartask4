@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 from autonomy import Pilot, Settings, camera_model
-from benchmark import world, simulation_model
+from benchmark import world, simulation_model, simulate
 
 
 class DashTests(unittest.TestCase):
@@ -25,3 +25,13 @@ class DashTests(unittest.TestCase):
         for reverse in (False,True):
             status,_,gap,*_ = simulate(100,reverse)
             assert status == 'lap' and gap > 0
+
+    def test_simulated_hairpins_in_both_directions(self):
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                result = simulate(Settings(algorithm='dashes'), 'hairpin', 10, reverse=reverse)
+                self.assertGreaterEqual(result['laps'], 1)
+                self.assertEqual(result['status'], 'Time limit reached')
+                self.assertGreater(result['clearance_m'], .10)
+                self.assertLess(result['max_error_m'], .10)
+                self.assertLess(result['steering_rms_delta'], 1.3)

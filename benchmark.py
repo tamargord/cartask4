@@ -27,6 +27,8 @@ def world(layout,offset=0.,reverse=False,width=.66,focal=175.):
 
 def simulation_model(cfg,focal=175.):
     model = camera_model(focal=focal)
+    # simulator.Car uses a symmetric, zero-trim bicycle steering model.
+    model["bicycle"] = True
     model["first"] = max(.26,.1+cfg.width*focal/640)
     return model
 

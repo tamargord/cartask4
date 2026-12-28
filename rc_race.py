@@ -344,7 +344,7 @@ if __name__=='__main__':
     duration.add_argument('--seconds',type=float,default=5)
     duration.add_argument('--continuous',action='store_true',help='Keep driving across laps until stopped or a fault occurs')
     p.add_argument('--algorithm',choices=['pursuit','pd','mpc','dashes'],default='pursuit')
-    p.add_argument('--layout',choices=['practice','compact','paper','paper-dec25'],default='practice')
+    p.add_argument('--layout',choices=['practice','compact','hairpin','paper','paper-dec25'],default='practice')
     p.add_argument('--tuned',action='store_true')
     p.add_argument('--config',type=Path)
     p.add_argument('--preview',action='store_true')
