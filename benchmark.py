@@ -68,9 +68,10 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
             noise = rng.normal(0,4,frame.shape[:2]).astype(np.int16)
             frame = np.clip(frame.astype(np.int16)+noise[:,:,None],0,255).astype(np.uint8)
             frame = cv2.blur(frame,(7,1))
-        frames.append(frame)
+        # Keep evaluator position paired with the delayed image, outside Pilot.
+        frames.append((frame,abs(float(track.coordinates(car.x,car.y)[1]))))
         if len(frames)>lag:
-            image = frames.popleft()
+            image,center_distance = frames.popleft()
             before = perf_counter()
             cmd = pilot.update(image,now,lag/FPS)
             if memory is not None:
@@ -84,6 +85,7 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
                 motion = commands.popleft()
             wheels.append(cmd.wheel)
             if publish:
+                cmd.center_distance_cm = round(100*center_distance,2)
                 publish(image,cmd,pilot,now,lap_count,times[-1],FPS)
             if not cmd.speed:
                 if status.startswith('Time'):

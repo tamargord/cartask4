@@ -114,7 +114,7 @@ figcaption{gap:8px 14px;margin-bottom:18px}
 
 <div id="overhead" hidden>
 <div><small>Bird's-eye view</small><img id="bird" alt="Projected road markings and estimated lane"></div>
-<div><small>Turn ahead</small><b id="prediction"></b><p id="guidance"></p><small id="suggested"></small></div>
+<div><small>Turn ahead</small><b id="prediction"></b><p id="guidance"></p><small id="suggested"></small><small id="centerDistance" hidden></small></div>
 </div>
 <div id="cameraTools" hidden>
 <button id="testToggle">Test without motors</button>
@@ -363,6 +363,8 @@ function render(s){
  el('overhead').hidden=!s.image||!(active||real)
  el('bird').hidden=!s.bird
  if(s.bird)el('bird').src='data:image/jpeg;base64,'+s.bird
+ el('centerDistance').hidden=real||s.centerDistance==null
+ el('centerDistance').textContent=s.centerDistance+' cm from center'
  el('prediction').textContent=s.prediction||'Scanning'
  el('guidance').textContent=s.guidance||''
  el('suggested').textContent=testing?'Proposed steering '+s.suggestedWheel+'% / speed '+s.suggestedSpeed+'%':''

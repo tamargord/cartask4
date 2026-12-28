@@ -242,7 +242,7 @@ class Race:
 
 
 def scan_info(cmd):
-    return dict(bird=encode(cmd.bird) if cmd.bird is not None else "",
+    return dict(centerDistance=getattr(cmd,"center_distance_cm",None),bird=encode(cmd.bird) if cmd.bird is not None else "",
                 prediction=cmd.prediction,guidance=cmd.guidance,
                 suggestedWheel=round(cmd.wheel),suggestedSpeed=round(cmd.speed))
 

@@ -26,7 +26,7 @@ def draw(frame, cmd, ground, elapsed, laps, latency, fps, *, labels=True):
         line(lane.right,(45,220,45))
         line(lane.center,(0,245,255))
     if cmd.target:
-        k = cmd.curvature
+        k = cmd.curvature if cmd.steering_curvature is None else cmd.steering_curvature
         s = np.linspace(ground.first*.8,ground.z[-1]*1.1,60)
         if abs(k)>.0001:
             s = s[abs(k*s)<1.45]

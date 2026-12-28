@@ -35,3 +35,13 @@ class DashTests(unittest.TestCase):
                 self.assertGreater(result['clearance_m'], .10)
                 self.assertLess(result['max_error_m'], .10)
                 self.assertLess(result['steering_rms_delta'], 1.3)
+
+    def test_practice_camera_centering_at_three_seconds(self):
+        frames = []
+        def observe(image, cmd, pilot, t, *args):
+            if abs(t-3)<.001:
+                frames.append(cmd)
+        simulate(Settings(algorithm='dashes'), 'practice', 3.1, publish=observe)
+        self.assertEqual(len(frames), 1)
+        self.assertLess(frames[0].center_distance_cm, 1.)
+        self.assertIsNotNone(frames[0].steering_curvature)

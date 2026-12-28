@@ -18,6 +18,7 @@ class DashControl:
         self.valid = np.abs(angle)<1.65
         self.valid[self.valid.sum(axis=1)<6] = False
         self.render = True
+        self.center_adjust = 0.
         self.motion = None
         if ground.model.get('motion'):
             from motion_model import Motion
@@ -120,7 +121,10 @@ class DashControl:
             # The simulated steering angle already maps directly to curvature.
             # Anticipate delay by braking on the far fit, without multiplying
             # steady-state curvature or snapping to full lock mid-corner.
-            demand = k+correction
+            p,adjust = self.follow_dots(ink,k,p)
+            lane.center = p
+            self.center_adjust = .55*self.center_adjust+.45*adjust
+            demand = k+correction+self.center_adjust
             if ahead*k>0 or entry:
                 risk = max(risk,min(1.,abs(self.preview)*.72))
             if abs(k)>1.6 and not inferred:
@@ -138,6 +142,8 @@ class DashControl:
                 return Command(guidance='No clear trajectory')
             lane.clearance = min(lane.clearance,margin)
         cmd = Command(lane,float(np.clip(wheel,0,100)),speed,tuple(p[-1]),k)
+        if self.ground.model.get('bicycle'):
+            cmd.steering_curvature = float(np.tan(np.radians(c.lock*(cmd.wheel-50)/50))/c.wheelbase)
         turn = self.preview if entry else k
         cmd.prediction = ('Straight' if abs(turn)<.25 else
                           ('Sharp ' if abs(turn)>1.35 else '')+('left' if turn<0 else 'right'))
@@ -150,6 +156,31 @@ class DashControl:
         visible = rows >= int(self.ground.first*100)
         cmd.scan = self.grid[rows[visible],cols[visible]][::3].astype(np.int32)
         return cmd
+
+    def follow_dots(self,ink,k,fallback):
+        """Measure ink perpendicular to the estimated arc, including the near dash."""
+        s = np.arange(.19,.84,.01)
+        s = s[abs(s*k)<1.6]
+        angle = k*s
+        normal = np.column_stack((np.cos(angle),-np.sin(angle)))
+        arc = np.column_stack((s*np.sinc(angle/(2*np.pi))**2*angle/2,
+                               s*np.sinc(angle/np.pi)))
+        offsets = np.arange(-11,12)
+        grid = (arc[:,None]*100+normal[:,None]*offsets[:,None]+[150,0]).astype('float32')
+        samples = cv.remap(ink.view(np.uint8),grid,None,cv.INTER_NEAREST)
+        counts = samples.sum(axis=1)
+        hits = (counts>=2)&(counts<=7)
+        if hits.sum()<4:
+            return fallback,0.
+        residuals = (samples[hits]@offsets)/counts[hits]*.01
+        # Bridge gaps between dashes without inventing points beyond the last one.
+        observed = (s>=s[hits][0]) & (s<=s[hits][-1])
+        center = arc[observed]+normal[observed]*np.interp(s[observed],s[hits],residuals)[:,None]
+        near = s[hits]<.5
+        if near.sum()<3:
+            return center,0.
+        adjustment = np.median(2*residuals[near]/s[hits][near]**2)
+        return center,float(np.clip(adjustment,-.35,.35))*.45
 
     def edge_offset(self,ink,width):
         start = round(self.ground.first*100)

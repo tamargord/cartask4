@@ -475,6 +475,8 @@ class Command:
     bird: np.ndarray = None
     prediction: str = 'No road'
     guidance: str = 'Stop'
+    steering_curvature: float = None
+    center_distance_cm: float = None
 
 
 def bend_preview(rows, anchor, width):
