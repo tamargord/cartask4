@@ -79,7 +79,25 @@ class Camera:
     pixels_per_meter = 180
     margin = 3.5
 
-    def __init__(self, track):
+    def __init__(self, track, focal=405.0):
+        if hasattr(track, "surface"):
+            self.texture = track.surface(self.pixels_per_meter, self.margin)
+        else:
+            self._oval(track)
+
+        rows, cols = np.indices((HEIGHT, WIDTH), dtype=np.float32)
+        pitch = math.radians(3.0)
+        lateral = (cols - (WIDTH - 1) / 2) / focal
+        down = (rows - (HEIGHT - 1) / 2) / focal
+        ray_down = math.sin(pitch) + down * math.cos(pitch)
+        distance = 0.115 / np.maximum(ray_down, 0.01)
+        self.ground = ray_down > 0.01
+        self.forward = distance * (math.cos(pitch) - down * math.sin(pitch))
+        self.right = distance * lateral
+        self.pan = np.arctan2(lateral, math.cos(pitch) - down * math.sin(pitch))
+        self.rows = rows
+
+    def _oval(self, track):
         size = (round(2 * self.margin * self.pixels_per_meter),
                 round((track.straight + 2 * self.margin) * self.pixels_per_meter))
         rows, cols = np.indices(size, dtype=np.float32)
@@ -98,19 +116,6 @@ class Camera:
         self.texture[:, :, 0] = np.where(road, value + 4, value - 14)
         self.texture[:, :, 2] = np.where(road, value - 6, value + 9)
 
-        rows, cols = np.indices((HEIGHT, WIDTH), dtype=np.float32)
-        focal = 405.0
-        pitch = math.radians(3.0)
-        lateral = (cols - (WIDTH - 1) / 2) / focal
-        down = (rows - (HEIGHT - 1) / 2) / focal
-        ray_down = math.sin(pitch) + down * math.cos(pitch)
-        distance = 0.115 / np.maximum(ray_down, 0.01)
-        self.ground = ray_down > 0.01
-        self.forward = distance * (math.cos(pitch) - down * math.sin(pitch))
-        self.right = distance * lateral
-        self.pan = np.arctan2(lateral, math.cos(pitch) - down * math.sin(pitch))
-        self.rows = rows
-
     def render(self, car):
         cos_heading, sin_heading = math.cos(car.heading), math.sin(car.heading)
         x = car.x + (self.forward + 0.08) * cos_heading + self.right * sin_heading
@@ -126,12 +131,17 @@ class Camera:
         return frame
 
 
-def run_race(track_name, reverse, output, preview):
-    track = Track(*TRACKS[track_name])
+def run_race(track_name, reverse, output, preview, lane_width=LANE_WIDTH):
+    if track_name in ("paper", "paper-dec25"):
+        from paper_track import PaperTrack, PaperController
+        track = PaperTrack(lane_width, dec25=track_name == "paper-dec25")
+        car = Car(*track.pose(reverse))
+    else:
+        track = Track(*TRACKS[track_name])
+        car = Car(track.straight / 2, -track.radius, math.pi if reverse else 0)
     direction = -1 if reverse else 1
-    car = Car(track.straight / 2, -track.radius, math.pi if reverse else 0)
     camera = Camera(track)
-    controller = Controller()
+    controller = PaperController() if track_name in ("paper", "paper-dec25") else Controller()
     previous_position, _ = track.coordinates(car.x, car.y)
     progress = 0.0
     minimum_clearance = track.clearance(car.x, car.y)
@@ -200,6 +210,7 @@ def run_race(track_name, reverse, output, preview):
 
     result = {
         "track": track_name,
+        "lane_width_m": lane_width if track_name in ("paper", "paper-dec25") else LANE_WIDTH,
         "direction": "reverse" if reverse else "forward",
         "track_length_m": round(track.length, 2),
         "simulated_seconds": frames / FPS,
@@ -219,13 +230,16 @@ def run_race(track_name, reverse, output, preview):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--track", choices=TRACKS, default="practice")
+    parser.add_argument("--track", choices=[*TRACKS, "paper", "paper-dec25"], default="practice")
     parser.add_argument("--reverse", action="store_true", help="Drive the same track in the other direction")
     parser.add_argument("--out", type=Path, default=Path("output/simulation"))
     parser.add_argument("--preview", action="store_true", help="Show the FPV race at video speed")
+    parser.add_argument("--lane-width", type=float, default=LANE_WIDTH, help="paper lane width in metres")
     args = parser.parse_args()
+    if not .05 <= args.lane_width <= 1.5:
+        parser.error("Expected a lane width between 0.05 and 1.5 metres")
     try:
-        run_race(args.track, args.reverse, args.out, args.preview)
+        run_race(args.track, args.reverse, args.out, args.preview, args.lane_width)
     except (OSError, ValueError, cv2.error) as error:
         parser.exit(1, f"{error}\n")
 

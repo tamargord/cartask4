@@ -5,8 +5,18 @@
 **Course:** Introduction to Software Engineering  
 **Institution:** Ariel University  
 **Assignment:** 4  
-**Version:** 1.0  
-**Status:** Initial specification
+**Version:** 1.1
+**Status:** Simulation evaluated. Physical acceptance pending.
+
+### Autonomous race acceptance
+
+The shared race runner shall use only camera frames, timestamps and calibration for control. Simulator position and track coordinates shall be restricted to rendering and scoring. Adaptive Pure Pursuit is primary. PD is the baseline. Both shall use fitted boundaries, bounded single-edge recovery, confidence gating and rate-limited steering and speed.
+
+Every interactive race shall archive synchronized source video, annotated video, command CSV, configuration and result summary. Physical lap counts require a validated camera-visible gate. Missing physical measurements shall remain unknown. A pass requires a complete unassisted physical lap under 60 seconds, independent review of full-body containment and no restarts. Compare additional clean laps only after passing this criterion.
+
+The watchdog shall expire forward commands on stale input, controller failure, timeout or cancellation and attempt neutral transmission. Bench tests must verify receiver behaviour on complete radio loss. UDP transmission alone cannot establish delivery. The dashboard shall support emergency stop, owner heartbeat, settings and authenticated downloads.
+
+See the [calibration and test procedure](AUTONOMY.md) and [benchmark records](benchmarks/benchmark.json).
 
 ---
 

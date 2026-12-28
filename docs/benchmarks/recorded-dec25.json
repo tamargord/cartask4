@@ -1,0 +1,24 @@
+{
+  "layout": "paper-dec25",
+  "algorithm": "pursuit",
+  "status": "Time limit reached",
+  "seconds": 60.0,
+  "laps": 1,
+  "lap_times": [
+    33.24
+  ],
+  "mean_lap_s": 33.24,
+  "departures": 0,
+  "mean_error_m": 0.0074648390812201695,
+  "max_error_m": 0.02993233746577389,
+  "clearance_m": 0.18570210297187945,
+  "steering_rms_delta": 0.28308090356407517,
+  "mean_speed_m_s": 1.0504911153223369,
+  "wall_fps": 24.982778049442164,
+  "source_fps": 25,
+  "processing_ms": 1.1917015357754424,
+  "modeled_latency_ms": 81.19170153577544,
+  "progress": 1.8156199724393334,
+  "frames": 1499,
+  "recording_error": null
+}

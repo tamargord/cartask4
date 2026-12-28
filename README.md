@@ -2,6 +2,17 @@
 
 ## Project Overview
 
+The shared camera-only race runner is in `rc_race.py`. The dashboard uses the same controller. See the [race guide](docs/AUTONOMY.md) for calibration, recordings, benchmarks and limitations.
+
+```powershell
+python -m src.web --open-browser
+python rc_race.py --layout paper-dec25 --seconds 60 --tuned --preview
+python benchmark.py --search 2 --workers 3
+python -m unittest discover -s tests -v
+```
+
+Run one command at a time. The dashboard starts in simulation mode. Enable autonomous driving, select the algorithm, course, duration and optional preset, then start. Use Race results and downloads for the videos and telemetry. The car needs a separate launch with `--car`. The older prototype commands below remain available for comparison.
+
 An end-to-end autonomous driving framework for a miniature FPV RC car, developed as part of Assignment 4 – Introduction to Software Engineering, Ariel University.
 
 ## Problem Statement
@@ -141,7 +152,7 @@ and make sure the phone can reach the laptop. Run
 Do not run another drive controller at the same time. If the camera fails to
 connect, check Wi-Fi and restart the server. Confirm the camera view before
 using **Start car**. Begin with the one-second setting and wheels raised.
-Physical mode shows time remaining. It cannot detect physical lap crossings.
+Physical mode shows time remaining. An optional visual start marker enables lap estimates in the overlay and recording.
 
 Keep a physical power switch within reach. Hiding the page requests a stop.
 The drive loop also checks for a missing controlling phone heartbeat after
@@ -161,7 +172,7 @@ https://github.com/naomital/my-car-control
 
 The project is currently under development.
 
-Physical driving performance and simulation results have not yet been validated.
+The selected Adaptive Pure Pursuit configuration completed a simulated lap of the December 25 course in 33.24 seconds. The physical 60-second requirement remains unverified. See the [measured comparison](docs/benchmarks/benchmark.json).
 
 ## Authors
 
@@ -241,3 +252,11 @@ Each run writes the raw FPV recording, overlay recording, frame-by-frame command
 | Compact, reverse direction | 12.16 s | 5 | 11.39 cm |
 
 Both simulation runs stayed in the lane for the full minute. Each run recorded 1,500 frames and issued one command per frame. Replaying the original practice footage after the detector adjustment produced a path on 853 of 899 frames. That count measures detector output. It does not measure the accuracy of each trace.
+
+### Send a browser link to a guest
+
+Open **Start Live Simulator.cmd** or **Start APEX Car.cmd** on the host laptop. In the local dashboard, open **Share dashboard**, choose **Watch only** or **Watch and drive**, then select **Create guest link**. Wait for the connection check and click **Copy guest link**. Send the entire link including everything after the #. Keep your own dashboard address private.
+
+The Web link uses Pinggy over Windows OpenSSH with a temporary key. The recipient may see a service notice on first visit. Pinggy relays the dashboard, video and commands. Its free URL may include the public IP of the host. The private alternative binds the guest service to Tailscale port 8080 and requires Tailscale access. Keep the host online, awake and running APEX. The physical car needs a separate internet connection on the host while its Wi-Fi is connected.
+
+Anyone with the guest URL can use the selected permission for up to 30 minutes. **Revoke link** ends access early and stops guest-started driving. An emergency stop alone does not revoke access. The guest cannot retrieve saved recordings or change motor settings. Use physical control only with a trusted operator and a supervisor beside the car. The driver's tab must stay visible. A slow connection can trigger the existing automatic stop.

@@ -1,4 +1,4 @@
-﻿"""Local phone dashboard. Run with python -m src.web."""
+"""Local phone dashboard. Run with python -m src.web."""
 import argparse
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,16 +12,23 @@ from pathlib import Path
 import secrets
 import socket
 from threading import Event, Lock, Thread
-from time import monotonic, sleep
+from time import monotonic
 
 import cv2
 import drive
-from simulator import Camera, Car, Controller, FPS, SUBSTEPS, TRACKS, Track, annotate
+import rc_race
+from race_log import draw
+import re
+import zipfile
+import tempfile
+from simulator import Camera, Car, TRACKS, Track
 
 
 class Race:
     def __init__(self, physical):
         self.physical = physical
+        self.cfg = rc_race.settings(physical)
+        self.layout = 'practice'
         self.lock = Lock()
         self.stop = Event()
         self.closing = False
@@ -29,44 +36,95 @@ class Race:
         self.reason = ""
         self.last_image = 0
         self.data = dict(mode="Physical car" if physical else "Simulation", phase="Connecting",
-                         elapsed=0, wheel=50, speed=0, laps=None, image="", limit=1 if physical else 60)
+                         elapsed=0, wheel=50, speed=0, laps=None, image="", limit=None if physical else 60)
         self.frames = None
+        self.testing = False
+        self.wizard = None
+        self.revision = 0
         if physical:
             self.frames = drive.LiveFrames()
             self.frames.start()
             Thread(target=self.preview, daemon=True).start()
         else:
             self.track = Track(*TRACKS["practice"])
-            self.camera = Camera(self.track)
-            self.publish(self.camera.render(self.new_car()), [], 50, 0, 0, "Ready", 0)
+            self.camera = Camera(self.track, focal=175.)
+            self.data.update(image=encode(self.camera.render(self.new_car())),phase="Ready",laps=0)
 
     def new_car(self):
         return Car(self.track.straight / 2, -self.track.radius, 0)
 
     def preview(self):
+        model = rc_race.model_for(True)
+        cfg = rc_race.settings(True,"dashes")
+        pilot = rc_race.Pilot(cfg,model)
+        revision = self.revision
+        stamp = None
         while not self.frames.stop.wait(.1):
             with self.lock:
-                if self.run:
+                if self.run and self.data["phase"] != "Starting":
+                    stamp = None
                     continue
+                if revision != self.revision:
+                    model = rc_race.model_for(True)
+                    revision = self.revision
+                    stamp = None
                 latest = self.frames.latest
                 if self.frames.error or not latest or drive.perf_counter() - latest[0] > drive.MAX_FRAME_AGE:
-                    self.data.update(image="", phase="Camera unavailable")
+                    self.data.update(image="", phase="Camera unavailable",bird="",prediction="No road",guidance="Stop",confidence=0,scanReady=False)
+                    stamp = None
                 else:
-                    self.data.update(image=encode(latest[1]), phase="Ready")
+                    try:
+                        if stamp == latest[0]:
+                            continue
+                        if stamp is None or latest[0]-stamp >= cfg.timeout:
+                            pilot = rc_race.Pilot(cfg,model)
+                        stamp = latest[0]
+                        cmd = pilot.update(latest[1],stamp)
+                        self.data.update(scan_info(cmd))
+                        lane = cmd.lane
+                        frame = draw(latest[1],cmd,pilot.detector.ground,0,None,0,0,labels=False)
+                        ready = bool(cmd.speed and lane and not lane.inferred)
+                        phase = "Road detected" if ready else "Looking for road"
+                        self.data.update(image=encode(frame),phase="Starting" if self.run else phase,
+                                         scanReady=ready,confidence=round(100*lane.confidence) if lane else 0,
+                                         inferred=bool(lane and lane.inferred),fps=0)
+                    except (ValueError, cv2.error, IndexError):
+                        self.data.update(image="",phase="Check camera calibration",scanReady=False)
 
-    def publish(self, frame, path, wheel, speed, elapsed, phase, laps=None):
-        display = frame.copy()
-        if phase != "Ready":
-            annotate(display, path, wheel, speed)
-        image = encode(display)
+
+    def tools(self, action, values):
+        from src.web.calibration import Wizard
         with self.lock:
-            self.data.update(image=image, wheel=round(wheel), speed=round(speed),
-                             elapsed=round(elapsed, 2), phase=phase, laps=laps)
+            if self.run or not self.physical:
+                raise ValueError("Stop driving before using camera tools.")
+            if action in ("/test","/exit-test"):
+                self.testing = action == "/test"
+                if not self.testing:
+                    self.wizard = None
+            elif not self.testing:
+                raise ValueError("Enable test mode first.")
+            elif action == "/reset-calibration":
+                self.wizard = None
+            elif action == "/save-calibration" and self.wizard:
+                self.wizard.save()
+                self.revision += 1
+                self.data.update(scanReady=False)
+                self.wizard = None
+            elif action == "/capture":
+                latest = self.frames.latest
+                if not latest or self.frames.error or drive.perf_counter()-latest[0]>self.cfg.timeout:
+                    raise ValueError("Camera unavailable.")
+                if self.wizard is None:
+                    self.wizard = Wizard()
+                self.wizard.capture(latest[1],values,self.cfg.width)
+            else:
+                raise ValueError("No calibration available.")
+            return self.tool_state()
 
-    def observe(self, timestamp, frame, path, wheel, speed, elapsed, phase):
-        if timestamp - self.last_image >= .08:
-            self.last_image = timestamp
-            self.publish(frame, path, wheel, speed, elapsed, phase)
+    def tool_state(self):
+        model = self.wizard.model if self.wizard else None
+        return dict(testing=self.testing,poses=len(self.wizard.points) if self.wizard else 0,
+                    revision=self.revision,rms=round(model["rms_px"],3) if model else None)
 
     def cancel(self, reason):
         with self.lock:
@@ -79,16 +137,34 @@ class Race:
             self.cancel("Phone connection lost")
         return self.stop.is_set()
 
-    def action(self, action, owner, limit):
+    def action(self, action, owner, limit, options=None):
         with self.lock:
             if action == "/start":
-                if self.closing or self.run or not self.data["image"] or not owner or limit not in (1, 5, 15, 30, 60):
+                valid = limit in (1,5,15,30,60) or (limit is None if self.physical else limit == "live")
+                if self.testing or self.closing or self.run or not self.data["image"] or not owner or not valid:
                     raise ValueError
+                options = options or {}
+                method = options.get("algorithm","pursuit")
+                layout = options.get("layout","practice")
+                if method not in ("pd","pursuit","dashes") or layout not in (*TRACKS,"paper","paper-dec25"):
+                    raise ValueError
+                if method == "dashes":
+                    if options.get("tuned"):
+                        raise ValueError
+                    if self.physical and (not self.data.get("scanReady") or not self.frames.latest
+                            or drive.perf_counter()-self.frames.latest[0] >= self.cfg.timeout):
+                        raise ValueError
+                values = {}
+                for name in ("near","far","top","corner","smoothing","gain","rate","kp","kd","threshold"):
+                    if name in options:
+                        values[name] = float(options[name])
+                self.cfg = rc_race.settings(self.physical,method,options.get("tuned"),values)
+                self.layout = layout
                 self.run = owner
                 self.beat = monotonic()
                 self.reason = ""
                 self.stop.clear()
-                self.data.update(limit=limit, elapsed=0, phase="Starting", laps=None if self.physical else 0)
+                self.data.update(algorithm=method,scanReady=False,limit=None if limit=="live" else limit, elapsed=0, phase="Starting", laps=None if self.physical else 0)
                 self.worker = Thread(target=self.execute, args=(limit,), daemon=False)
                 self.worker.start()
             elif self.run and (action == "/stop" or (action == "/leave" and self.run == owner)):
@@ -96,7 +172,7 @@ class Race:
                 self.stop.set()
             elif action == "/state" and self.run == owner and self.run:
                 self.beat = monotonic()
-            return dict(self.data, active=bool(self.run), reason=self.reason)
+            return dict(self.data, active=bool(self.run), reason=self.reason,**self.tool_state())
 
     def execute(self, limit):
         try:
@@ -107,51 +183,53 @@ class Race:
             self.reason = result if result.startswith("Race error") else self.reason or result
             if result.startswith("Time limit"):
                 self.data["elapsed"] = limit
-            self.data.update(phase="Finished", speed=0, wheel=50)
+            self.data.update(phase="Finished", speed=0, wheel=50,scanReady=False,fps=0)
             self.run = None
             self.stop.clear()
 
+    def display(self, frame, cmd, elapsed, laps, latency, fps):
+        if elapsed-self.last_image < .075 and elapsed >= self.last_image:
+            return
+        self.last_image = elapsed
+        image = encode(frame)
+        with self.lock:
+            self.data.update(scan_info(cmd))
+            self.data.update(image=image,phase="Live simulation" if not self.physical and self.data["limit"] is None else "Racing",wheel=round(cmd.wheel),
+                             speed=round(cmd.speed),elapsed=round(elapsed,2),laps=laps,
+                             confidence=round(100*cmd.lane.confidence) if cmd.lane else 0,
+                             inferred=bool(cmd.lane and cmd.lane.inferred),latency=round(latency*1000,1),fps=round(fps,1))
+
+    def session(self, limit, frames):
+        self.last_image = -1
+        result,folder = rc_race.run(self.cfg,limit,self.layout,frames,self.display,self.cancelled)
+        with self.lock:
+            self.data.update(laps=result["laps"],recording=folder.name)
+        return result["status"]
+
     def hardware(self, limit):
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(drive.COMMAND_PERIOD)
-            try:
-                return drive.follow_lane(sock, self.frames, limit, False,
-                                         observe=self.observe, cancelled=self.cancelled)
-            finally:
-                failures = 0
-                for _ in range(10):
-                    try:
-                        drive.send_command(sock)
-                    except OSError:
-                        failures += 1
-                    sleep(drive.COMMAND_PERIOD)
-                if failures:
-                    raise OSError("Neutral command delivery uncertain. Check the car immediately.")
+        if self.frames.error:
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+                sock.settimeout(drive.COMMAND_PERIOD)
+                rc_race.neutral(sock)
+            raise ValueError(str(self.frames.error))
+        return self.session(limit,self.frames)
 
     def simulate(self, limit):
-        car, controller = self.new_car(), Controller()
-        track = self.track
-        position, _ = track.coordinates(car.x, car.y)
-        distance = 0
-        start = monotonic()
-        for i in range(limit * FPS):
-            if self.cancelled():
-                return "Stopped"
-            frame = self.camera.render(car)
-            path, wheel, speed = controller.update(frame)
-            if not path:
-                return "Lane lost"
-            for _ in range(SUBSTEPS):
-                car.step(wheel, speed, 1 / (FPS * SUBSTEPS))
-                if track.clearance(car.x, car.y) < 0:
-                    return "Left lane"
-            current, _ = track.coordinates(car.x, car.y)
-            distance += (current - position + track.length / 2) % track.length - track.length / 2
-            position = current
-            elapsed = (i + 1) / FPS
-            self.publish(frame, path, wheel, speed, elapsed, "Racing", int(distance / track.length))
-            self.stop.wait(max(0, start + elapsed - monotonic()))
-        return "Time limit reached"
+        if limit == "live":
+            self.last_image = -1
+            def publish(frame,cmd,pilot,t,laps,latency,fps):
+                if t-self.last_image >= .075:
+                    annotated = draw(frame,cmd,pilot.detector.ground,t,laps,latency,fps)
+                    self.display(annotated,cmd,t,laps,latency,fps)
+            return rc_race.simulate(self.cfg,self.layout,seconds=None,publish=publish,
+                                    cancel=self.cancelled,realtime=True)["status"]
+        return self.session(limit,None)
+
+
+def scan_info(cmd):
+    return dict(bird=encode(cmd.bird) if cmd.bird is not None else "",
+                prediction=cmd.prediction,guidance=cmd.guidance,
+                suggestedWheel=round(cmd.wheel),suggestedSpeed=round(cmd.speed))
 
 
 def encode(frame):
@@ -220,11 +298,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
+        if self.path == "/check" and getattr(self.server,"guest",False):
+            return self.reply(self.server.challenge,"text/plain")
         if self.path != "/":
             return self.send_error(404)
         self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
 
     def do_POST(self):
+        if getattr(self.server,"guest",False) and self.path not in ("/start","/state","/stop","/leave"):
+            return self.send_error(403)
         if self.path == "/pair":
             pairing = getattr(self.server, "pairing", None)
             if pairing and pairing.accept(self.headers.get("X-Pair-Code", "")):
@@ -232,13 +314,70 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if not secrets.compare_digest(self.headers.get("X-Key", ""), self.server.key):
             return self.send_error(403)
+        sharing = getattr(self.server,"sharing",None)
+        if self.path in ("/test","/exit-test","/capture","/reset-calibration","/save-calibration"):
+            if self.client_address[0] != "127.0.0.1":
+                return self.send_error(403)
+            try:
+                values = json.loads(self.headers.get("X-Calibration","{}"))
+                result = self.server.race.tools(self.path,values)
+            except (KeyError,TypeError,ValueError,cv2.error,OSError) as error:
+                result = dict(error=str(error))
+            return self.reply(json.dumps(result).encode(),"application/json")
+        if sharing and self.path in ("/share","/revoke","/sharing"):
+            if self.client_address[0] != "127.0.0.1":
+                return self.send_error(403)
+            try:
+                if self.path == "/share":
+                    private = self.headers.get("X-Network") == "private"
+                    sharing.start(self.headers.get("X-Access") == "control",remote_endpoint()[0] if private else None)
+                elif self.path == "/revoke":
+                    sharing.close()
+                return self.reply(json.dumps(sharing.status()).encode(),"application/json")
+            except (ValueError,OSError):
+                return self.send_error(409)
+        if self.path == "/history":
+            rows = []
+            for path in sorted(Path("output/races").glob("*/summary.json"),reverse=True)[:20]:
+                try:
+                    summary = json.loads(path.read_text())
+                    config = json.loads((path.parent/"config.json").read_text())
+                    rows.append(dict(id=path.parent.name,mode=config["mode"],
+                                     algorithm=config["controller"]["algorithm"],summary=summary))
+                except (OSError,KeyError,ValueError):
+                    continue
+            return self.reply(json.dumps(rows).encode(),"application/json")
+        if self.path == "/download":
+            name = self.headers.get("X-Race","")
+            if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}",name):
+                return self.send_error(404)
+            folder = Path("output/races")/name
+            if not (folder/"summary.json").is_file():
+                return self.send_error(404)
+            with tempfile.TemporaryFile() as out:
+                with zipfile.ZipFile(out,"w") as z:
+                    for item in ("config.json","summary.json","commands.csv","fpv.mp4","overlay.mp4"):
+                        if (folder/item).is_file():
+                            z.write(folder/item,item)
+                self.send_response(200)
+                self.send_header("Content-Type","application/zip")
+                self.send_header("Content-Length",str(out.tell()))
+                self.end_headers()
+                out.seek(0)
+                shutil.copyfileobj(out,self.wfile)
+            return
         if self.path not in ("/state", "/start", "/stop", "/leave"):
             return self.send_error(404)
         try:
-            data = self.server.race.action(self.path, self.headers.get("X-Owner"),
-                                           int(self.headers.get("X-Limit", "0")))
-        except ValueError:
+            options = json.loads(self.headers.get("X-Options","{}")) if self.path=="/start" else {}
+            if not isinstance(options,dict):
+                raise ValueError
+            duration = self.headers.get("X-Limit", "0")
+            limit = None if duration == "continuous" else "live" if duration == "live" else int(duration)
+            data = self.server.race.action(self.path, self.headers.get("X-Owner"), limit, options)
+        except (TypeError,ValueError,OSError,OverflowError):
             return self.send_error(409)
+        data["canShare"] = bool(sharing and self.client_address[0]=="127.0.0.1")
         self.reply(json.dumps(data).encode(), "application/json")
 
 
@@ -277,6 +416,8 @@ def main():
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.key = secrets.token_urlsafe(18)
         race = server.race = Race(args.car)
+        from src.web.sharing import Sharing
+        server.sharing = Sharing(race,Handler)
         addresses = socket.gethostbyname_ex(socket.gethostname())[2] if args.host == "0.0.0.0" else [args.host]
         print(race.data["mode"], flush=True)
         service = None
@@ -316,6 +457,7 @@ def main():
             if race.frames:
                 race.frames.stop.set()
         finally:
+            server.sharing.close()
             if service:
                 service.close()
 
