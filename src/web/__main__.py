@@ -66,6 +66,7 @@ class Race:
                     continue
                 if revision != self.revision:
                     model = rc_race.model_for(True)
+                    cfg = rc_race.settings(True,"dashes")
                     revision = self.revision
                     stamp = None
                 latest = self.frames.latest
@@ -103,6 +104,20 @@ class Race:
                     self.wizard = None
             elif not self.testing:
                 raise ValueError("Enable test mode first.")
+            elif action in ("/motion","/clear-motion"):
+                from motion_model import Motion
+                if action == "/motion":
+                    model = rc_race.model_for(True)
+                    if not model.get("units_per_mm"):
+                        raise ValueError("Apply checkerboard calibration first for the road scale.")
+                    motion = Motion.parse(values)
+                    if motion.body_mm*model["units_per_mm"]>=self.cfg.width:
+                        raise ValueError("Car width must be smaller than the calibrated road width.")
+                    motion.save()
+                else:
+                    Path("motion.local.json").unlink(missing_ok=True)
+                self.revision += 1
+                self.data.update(scanReady=False)
             elif action == "/reset-calibration":
                 self.wizard = None
             elif action == "/save-calibration" and self.wizard:
@@ -124,7 +139,7 @@ class Race:
     def tool_state(self):
         model = self.wizard.model if self.wizard else None
         return dict(testing=self.testing,poses=len(self.wizard.points) if self.wizard else 0,
-                    revision=self.revision,rms=round(model["rms_px"],3) if model else None)
+                    motionProfile=bool(self.physical and Path("motion.local.json").exists()),revision=self.revision,rms=round(model["rms_px"],3) if model else None)
 
     def cancel(self, reason):
         with self.lock:
@@ -315,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
         if not secrets.compare_digest(self.headers.get("X-Key", ""), self.server.key):
             return self.send_error(403)
         sharing = getattr(self.server,"sharing",None)
-        if self.path in ("/test","/exit-test","/capture","/reset-calibration","/save-calibration"):
+        if self.path in ("/test","/exit-test","/capture","/reset-calibration","/save-calibration","/motion","/clear-motion"):
             if self.client_address[0] != "127.0.0.1":
                 return self.send_error(403)
             try:

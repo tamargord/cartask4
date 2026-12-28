@@ -33,6 +33,10 @@ def settings(physical,method='pursuit',tuned=False,overrides=None):
             values = json.loads(profile.read_text(encoding='utf-8-sig'))
             values.pop('algorithm',None)
             cfg = replace(cfg,**values)
+    if physical and method=='dashes':
+        profile = model_for(True).get('motion')
+        if profile:
+            cfg = replace(cfg,trim=profile['trim'])
     return replace(cfg,**(overrides or {})).validate()
 
 
@@ -41,6 +45,10 @@ def model_for(physical):
     model = json.loads(file.read_text(encoding='utf-8-sig')) if physical and file.exists() else camera_model(physical)
     if physical:
         model.setdefault('paper_edges',True)
+        from motion_model import Motion
+        motion = Motion.load()
+        if motion and model.get('units_per_mm'):
+            model['motion'] = asdict(motion)
     return model
 
 
@@ -182,6 +190,8 @@ def follow(frames,limit,cfg,model,record,cancel):
     if continuous:
         limit = float('inf')
     pilot,gate = Pilot(cfg,model),Gate()
+    from turn_memory import TurnMemory
+    memory = TurnMemory() if cfg.algorithm=='dashes' else None
     if os.getenv('RC_DRIFT_LEAD')=='1' and pilot.preview is not None:
         weights = np.asarray(json.loads(Path('race_drift.json').read_text()),dtype=float)
         if weights.shape!=(7,) or not np.isfinite(weights).all():
@@ -261,6 +271,8 @@ def follow(frames,limit,cfg,model,record,cancel):
                     record(image,Command(wheel=last_cmd.wheel,speed=last_cmd.speed),pilot,
                            ts-start,laps,0.,source_fps,ts,motor_bytes(last_cmd,cfg),None)
             laps = gate.update(frame,elapsed)
+            if memory is not None:
+                memory.observe(frame,cmd,elapsed,laps,cfg)
             end = perf_counter()
             if end-stamp>=cfg.timeout or end-start>=limit or cancel():
                 status = ('Video stalled' if end-stamp>=cfg.timeout else
@@ -284,7 +296,7 @@ def follow(frames,limit,cfg,model,record,cancel):
             if not continuous and laps and laps >= 1:
                 status = 'Lap completed'
                 break
-    return dict(status=status,laps=laps,lap_times=gate.times,seconds=elapsed if delays else 0.,
+    return dict(status=status,laps=laps,memory_brakes=memory.hints if memory else 0,lap_times=gate.times,seconds=elapsed if delays else 0.,
                 mean_lap_s=float(np.mean(gate.times)) if gate.times else None,
                 mean_decode_to_dispatch_ms=1000*float(np.mean(delays)) if delays else None,
                 mean_near_offset_m=float(np.mean(errors)) if errors else None,

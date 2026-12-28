@@ -36,6 +36,8 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
     track,car,camera = world(layout,offset,reverse,width,focal)
     model = simulation_model(cfg,focal)
     pilot = Pilot(cfg,model)
+    from turn_memory import TurnMemory
+    memory = TurnMemory() if cfg.algorithm=='dashes' else None
     position = track.coordinates(car.x,car.y)[0]
     frames,commands = deque(),deque()
     rng = np.random.default_rng(42)
@@ -69,6 +71,8 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
             image = frames.popleft()
             before = perf_counter()
             cmd = pilot.update(image,now,lag/FPS)
+            if memory is not None:
+                memory.observe(image,cmd,now,lap_count,cfg)
             times.append(perf_counter()-before)
             if disconnect is not None and now>=disconnect:
                 cmd = Command()
@@ -104,6 +108,7 @@ def simulate(cfg,layout='practice',seconds=60,offset=0.,reverse=False,stress=Fal
     if live:
         return dict(status=status,seconds=elapsed,laps=lap_count)
     return dict(layout=layout,algorithm=cfg.algorithm,status=status,seconds=elapsed,
+                memory_brakes=memory.hints if memory else 0,
                 laps=len(laps),lap_times=np.diff([0]+laps).round(3).tolist(),
                 mean_lap_s=laps[-1]/len(laps) if laps else None,departures=int(minimum<0),
                 mean_error_m=float(np.mean(errors)) if errors else None,max_error_m=max(errors,default=None),

@@ -17,6 +17,11 @@ class DashControl:
         self.edges = [self.paths+d*normal for d in (-cfg.width/2,0,cfg.width/2,-cfg.width/4,cfg.width/4)]
         self.valid = np.abs(angle)<1.65
         self.valid[self.valid.sum(axis=1)<6] = False
+        self.render = True
+        self.motion = None
+        if ground.model.get('motion'):
+            from motion_model import Motion
+            self.motion = Motion.parse(ground.model['motion'])
         self.grid = None
         self.missing = 0.
         self.preview = 0.
@@ -104,18 +109,32 @@ class DashControl:
         if offset is not None and abs(offset)>.10:
             correction = np.clip(offset*2,-.32,.32)
             risk,mode = 1.,'Move away from edge'
-        demand = 1.25*k+correction
+        # Bounded steering lead, tuned independently for each direction.
+        # A measured profile instead accounts for delay in the rollouts.
+        delay = c.camera_delay+c.radio_delay
+        lead = min(.30,delay*3.75)*(c.dash_left if k<0 else c.dash_right)
+        if self.motion:
+            lead = 0.
+        demand = (1.25+lead)*k+correction
         if abs(k)>1.6 and not inferred:
             mode,risk = 'Hairpin',1.
             demand = np.sign(k)*max(abs(demand),np.tan(np.radians(c.lock))/c.wheelbase)
         wheel = 50+c.trim+50*np.degrees(np.arctan(demand*c.wheelbase))/c.lock
         wheel = np.clip(wheel,prev.wheel-c.rate*dt,prev.wheel+c.rate*dt)
         speed = min(prev.speed+c.acceleration*dt,c.top-(c.top-c.corner)*risk)
+        if self.motion:
+            wheel,speed,margin = self.motion.plan(c,prev,dt,k,demand,speed,
+                                                  self.ground.model['units_per_mm'],gap)
+            if speed<=0:
+                return Command(guidance='No clear trajectory')
+            lane.clearance = min(lane.clearance,margin)
         cmd = Command(lane,float(np.clip(wheel,0,100)),speed,tuple(p[-1]),k)
         turn = self.preview if entry else k
         cmd.prediction = ('Straight' if abs(turn)<.25 else
                           ('Sharp ' if abs(turn)>1.35 else '')+('left' if turn<0 else 'right'))
         cmd.guidance = mode
+        if not self.render:
+            return cmd
         cmd.bird = self.overhead(gray,ink,(l,p,r))
         # Save actual ink samples separately from the fitted curves for live display.
         rows,cols = np.nonzero(ink)

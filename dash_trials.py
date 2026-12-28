@@ -15,10 +15,19 @@ def trial(seed):
 
 if __name__=='__main__':
     from pathlib import Path
-    Path('output').mkdir(exist_ok=True)
-    with ProcessPoolExecutor(4) as pool, open('output/dash-trials.csv','w',newline='') as f:
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--count',type=int,default=100)
+    parser.add_argument('--start',type=int,default=0)
+    parser.add_argument('--workers',type=int,default=4)
+    parser.add_argument('--out',type=Path,default=Path('output/dash-trials.csv'))
+    args = parser.parse_args()
+    if args.count<=0 or args.start<0 or args.workers<1:
+        parser.error('Invalid count, start or workers')
+    args.out.parent.mkdir(parents=True,exist_ok=True)
+    with ProcessPoolExecutor(args.workers) as pool, open(args.out,'w',newline='') as f:
         writer = csv.writer(f)
         writer.writerow(['seed','radius_mm','reverse','offset_mm','status','ticks','min_gap_mm'])
-        for row in pool.map(trial,range(100)):
+        for row in pool.map(trial,range(args.start,args.start+args.count)):
             writer.writerow(row)
             f.flush()

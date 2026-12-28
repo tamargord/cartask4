@@ -58,6 +58,7 @@ class Recording:
         self.folder.mkdir(parents=True)
         (self.folder/'config.json').write_text(json.dumps(config,indent=2))
         self.display = display
+        self.review = DriveReview() if config.get("controller",{}).get("algorithm")=="dashes" else None
         self.queue = Queue(48)
         self.error = None
         self.count = 0
@@ -113,6 +114,8 @@ class Recording:
                     videos[0].write(frame)
                     videos[1].write(annotated)
                     lane = cmd.lane
+                    if self.review and (lane is not None or not cmd.speed):
+                        self.review.observe(cmd,t,age)
                     out.writerow([t,self.count-start,cmd.wheel,cmd.speed,stamp,*(packet or (None,None)),
                                   lane.confidence if lane else 0,lane.clearance if lane else None,
                                   latency*1000,age*1000 if age is not None else None,laps,
@@ -136,7 +139,46 @@ class Recording:
             except Full:
                 continue
         self.thread.join()
+        if self.review:
+            result['review'] = self.review.report()
         result.update(frames=self.count,recording_error=str(self.error) if self.error else None)
         (self.folder/'summary.json').write_text(json.dumps(result,indent=2))
         if self.error:
             raise RuntimeError(str(self.error))
+
+
+class DriveReview:
+    def __init__(self):
+        self.count = self.inferred = self.hard_left = self.hard_right = 0
+        self.slowest = 0.
+        self.weakest = None
+        self.stop = ''
+
+    def observe(self,cmd,t,age):
+        if age is not None:
+            self.slowest = max(self.slowest,age)
+        if not cmd.speed:
+            self.stop = cmd.guidance
+            return
+        self.count += 1
+        self.inferred += int(cmd.lane.inferred)
+        self.hard_left += int(cmd.curvature < -1.35)
+        self.hard_right += int(cmd.curvature > 1.35)
+        if self.weakest is None or cmd.lane.confidence < self.weakest[0]:
+            self.weakest = (float(cmd.lane.confidence),round(t,2))
+
+    def report(self):
+        if self.stop=='Frozen camera' or self.slowest>.15:
+            note = 'Check the video stream and capture delay before adjusting steering.'
+        elif self.stop=='No clear trajectory':
+            note = 'Compare the measured turning radii with available road width.'
+        elif self.stop or self.inferred>.25*self.count:
+            note = 'Review edge visibility and camera calibration near the weakest frame.'
+        elif self.count:
+            note = 'Compare lap times and steering on the same course before changing speed.'
+        else:
+            note = 'No driving frames to evaluate.'
+        return dict(frames=self.count,inferred_frames=self.inferred,
+                    sharp_left_frames=self.hard_left,sharp_right_frames=self.hard_right,
+                    peak_dispatch_ms=round(1000*self.slowest,1),stop=self.stop,
+                    weakest_s=self.weakest[1] if self.weakest else None,advice=note)

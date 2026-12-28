@@ -37,6 +37,8 @@ class Settings:
     extend_borders: bool = False
     camera_delay: float = .04
     radio_delay: float = .04
+    dash_left: float = .5
+    dash_right: float = 1.
 
     def validate(self):
         if self.algorithm not in ('pursuit', 'pd', 'mpc', 'dashes') or not all(
@@ -46,6 +48,7 @@ class Settings:
                 and 0 < self.smoothing <= 1 and .25 <= self.threshold <= 1
                 and .05 <= self.timeout <= .25 and 0 <= self.memory <= .5
                 and 0 < self.body_radius < self.width/2 and 0 < self.lock < 80
+                and 0 <= self.dash_left <= 1 and 0 <= self.dash_right <= 1
                 and 0 < self.right_gain <= 3
                 and min(self.kp,self.gain,self.rate,self.wheelbase,self.acceleration,self.braking)>0
                 and min(self.kd,self.radio_delay,self.camera_delay)>=0 and abs(self.trim)<=20

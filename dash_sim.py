@@ -32,13 +32,17 @@ def simulate(radius=100,reverse=False,model=None,offset=0,record=False,seed=None
         video = subprocess.Popen(['ffmpeg','-loglevel','error','-y','-f','rawvideo',
             '-pix_fmt','bgr24','-s','1140x360','-r','25','-i','-','-c:v','libx264',
             '-pix_fmt','yuv420p','-movflags','+faststart','output/dash-drive.mp4'],stdin=subprocess.PIPE)
+    # Only the lower rows can see the road. Keep the optical model and
+    # output resolution identical while avoiding a warp of the hidden sky.
+    frame = np.full((360,640,3),170,np.uint8)
+    lower = np.asarray(model['H'])@np.array([[1,0,0],[0,1,171],[0,0,1]])
     for tick in range(2200):
         u,v = np.cos(yaw),np.sin(yaw)
         transform = np.array([[-v*205,u*205,pos[0]],[u*205,v*205,pos[1]],[0,0,1]])
-        frame = cv.warpPerspective(photo,transform@model['H'],(640,360),
+        cv.warpPerspective(photo,transform@lower,(640,189),dst=frame[171:],
             flags=cv.INTER_LINEAR|cv.WARP_INVERSE_MAP,borderValue=(170,170,170))
-        frame[:171] = 170
         cmd = pilot.update(frame,tick*.04,.04)
+        pilot.dashes.render = record
         box = np.rint(np.array([[-34,-18],[34,-18],[34,18],[-34,18]])@[[u,v],[-v,u]]+pos).astype(np.int32)
         x,y,w,h = cv.boundingRect(box)
         body = cv.fillConvexPoly(np.zeros((h,w),np.uint8),box-(x,y),1)

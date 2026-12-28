@@ -133,6 +133,22 @@ figcaption{gap:8px 14px;margin-bottom:18px}
 <button id="saveCal" hidden>Apply camera calibration</button>
 <button id="resetCal">Discard captures</button>
 </details>
+<details id="motionPanel" hidden>
+<summary>Car measurements</summary>
+<p>Apply camera calibration first. Measure the turning circle at low speed from the center of the rear axle. Enter half the diameter for each radius.</p>
+<label>Left radius (mm)<input type="number" id="left_mm"></label>
+<label>Right radius (mm)<input type="number" id="right_mm"></label>
+<label>Car width (mm)<input type="number" id="body_mm"></label>
+<label>Car length (mm)<input type="number" id="length_mm"></label>
+<p>Divide distance in mm by time in seconds for each throttle setting. Measure the total delay from seeing a change to steering response.</p>
+<label>Low throttle (mm/s)<input type="number" id="slow_mm_s"></label>
+<label>High throttle (mm/s)<input type="number" id="fast_mm_s"></label>
+<label>Response delay (ms)<input type="number" id="lag_ms"></label>
+<label>Straight wheel % minus 50<input type="number" id="trim" min="-20" max="20"></label>
+<p id="motionState"></p>
+<button id="saveMotion">Use measured motion</button>
+<button id="clearMotion">Restore default motion</button>
+</details>
 <p id="toolMessage" role="status"></p>
 </div>
 <section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
@@ -275,6 +291,13 @@ async function historyList(){
     setTimeout(()=>URL.revokeObjectURL(a.href),60000)
    }
    box.append(b)
+   const review=r.summary.review
+   if(review){
+    const note=document.createElement('p')
+    const weak=review.weakest_s==null?'':' Weakest view at '+review.weakest_s+' s.'
+    note.textContent=review.advice+weak+' Estimated edge on '+review.inferred_frames+' of '+review.frames+' frames. Memory brakes '+(r.summary.memory_brakes||0)+'.'
+    box.append(note)
+   }
   }
  }catch{box.textContent='Results unavailable'}
 }
@@ -299,7 +322,7 @@ async function cameraTool(action){
  el('toolMessage').textContent='Processing...'
  try{
   const values={}
-  for(const name of ['square','x','z','first','road'])values[name]=el(name).value
+  for(const name of ['square','x','z','first','road','left_mm','right_mm','body_mm','length_mm','slow_mm_s','fast_mm_s','lag_ms','trim'])values[name]=el(name).value
   const response=await fetch('/'+action,{method:'POST',headers:{'X-Key':key,'X-Calibration':JSON.stringify(values)}})
   if(!response.ok)throw Error('Camera tools require the local owner dashboard.')
   const data=await response.json()
@@ -312,6 +335,8 @@ el('testToggle').onclick=()=>cameraTool(testing?'exit-test':'test')
 el('printPattern').onclick=()=>window.print()
 el('capture').onclick=()=>cameraTool('capture')
 el('resetCal').onclick=()=>cameraTool('reset-calibration')
+el('saveMotion').onclick=()=>cameraTool('motion')
+el('clearMotion').onclick=()=>cameraTool('clear-motion')
 el('saveCal').onclick=()=>cameraTool('save-calibration')
 function render(s){
  el('recover').hidden=true
@@ -326,7 +351,9 @@ function render(s){
  testing=!!s.testing
  el('cameraTools').hidden=!real||!s.canShare||active
  el('testToggle').textContent=testing?'Exit motor-free test':'Test without motors'
- el('calibrate').hidden=!testing
+ el('motionPanel').hidden=el('calibrate').hidden=!testing
+ el('motionState').textContent=s.motionProfile?'Measured profile saved locally. Check steering before driving.':'Using default motion estimates.'
+ el('clearMotion').hidden=!s.motionProfile
  el('floorFields').hidden=s.poses!==10||s.rms!=null
  el('steps').textContent=s.rms!=null?'Camera fit error '+s.rms+' pixels. Review before applying.':
   s.poses===10?'Capture the floor board.':'Pose '+(s.poses+1)+' of 10. Move and tilt the board between captures.'
