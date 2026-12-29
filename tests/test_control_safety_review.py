@@ -23,6 +23,12 @@ def test_real_config_stops_on_first_lost_frame():
     assert safe == DriveCommand.stop()
     assert status.tripped and status.reason == "lane_not_verified"
     safe, status = sup.filter_command(cmd, LaneObservation(TrackingState.TRACKING), 2)
+    assert safe == DriveCommand.stop() and status.reason == "confirm_centerline"
+    good = LaneObservation(TrackingState.TRACKING, dash_count=3, lateral_error=0.15)
+    other_lane = LaneObservation(TrackingState.TRACKING, dash_count=4, lateral_error=-1.0)
+    for ts, lane in enumerate([good, other_lane, good, good], start=3):
+        assert sup.filter_command(cmd, lane, ts)[0] == DriveCommand.stop()
+    safe, status = sup.filter_command(cmd, good, 7)
     assert safe == cmd and not status.tripped
 
 
@@ -59,3 +65,20 @@ def test_audit_counts_quantized_bytes(tmp_path):
     assert summary["motor_byte_counts"] == {128: 1, 146: 2, 148: 1}
     assert summary["lost_powered_frames"] == 1
     assert summary["steering_saturated_pct"] == 50
+
+
+def test_live_camera_uses_single_decoder_thread_without_motor_access(monkeypatch):
+    import cv2
+    from src.hardware import rc_backend
+
+    cfg = config()
+    camera = Mock()
+    camera.isOpened.return_value = True
+    camera.get.return_value = 0
+    camera.read.return_value = (False, None)
+    capture = Mock(return_value=camera)
+    monkeypatch.setattr(rc_backend.cv2, "VideoCapture", capture)
+    with PhysicalCarBackend(cfg.car_model, cfg.safety, dry_run=True) as backend:
+        assert backend._sock is None
+    capture.assert_called_once_with(cfg.car_model.rtsp_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
+    camera.release.assert_called_once()

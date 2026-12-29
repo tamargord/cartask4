@@ -369,3 +369,47 @@ def test_sigma_delta_throttle_delivers_exact_fractional_duty_cycle() -> None:
 
 
 
+
+
+def test_real_car_straight_ignores_distant_sideways_dashes() -> None:
+    cfg = ApexConfig.from_json("configs/apex_v2_real_car.json")
+    tracker = ContrastLaneTracker(cfg.vision, cfg.camera)
+    frame = np.full((360, 640, 3), (120, 93, 171), np.uint8)
+    # Near dashes are centered. Further around the bend the trail doubles back in depth.
+    for x, y in [(320, 296), (320, 256), (320, 236), (372, 224), (526, 230)]:
+        cv2.rectangle(frame, (x - 4, y - 6), (x + 4, y + 6), (25, 22, 25), -1)
+    obs = tracker.detect(FramePacket(0.0, 0, frame))
+    assert obs.dash_count >= 4
+    assert abs(obs.preview_heading) < 0.1
+
+
+def test_close_transverse_dash_is_not_a_solid_border() -> None:
+    cam = CameraConfig(horizon_ratio=0.5, focal_ratio=0.532)
+    vis = VisionConfig(work_width=360, roi_top=0.56, roi_bottom=0.98,
+                       dash_length_m=0.052, dash_preview_m=0.18)
+    frame = np.full((202, 360, 3), (120, 93, 171), np.uint8)
+    for x, y, width in [(170, 181, 62), (232, 165, 40), (270, 151, 24)]:
+        cv2.rectangle(frame, (x-width//2, y-2), (x+width//2, y+2), (25, 22, 25), -1)
+    obs = ContrastLaneTracker(vis, cam).detect(FramePacket(0, 0, frame))
+    assert obs.dash_count == 3
+    assert obs.preview_heading > 0.2
+
+    # A continuous boundary across the view must not become a center dash.
+    frame[:] = (120, 93, 171)
+    cv2.line(frame, (0, 175), (359, 175), (25, 22, 25), 4)
+    obs = ContrastLaneTracker(vis, cam).detect(FramePacket(0, 0, frame))
+    assert obs.dash_count == 0
+
+
+def test_half_lane_is_not_a_pair_of_borders() -> None:
+    cam = CameraConfig(horizon_ratio=0.5)
+    vis = VisionConfig(work_width=360, roi_top=0.56, roi_bottom=0.98,
+                       paired_min_width_m=0.11, single_border_fallback=False)
+    for gap, expected in [(0.08, False), (0.16, True)]:
+        frame = np.full((202, 360, 3), (120, 93, 171), np.uint8)
+        for sign in (-1, 1):
+            def point(y):
+                return (round(180 + sign * gap * (y - 101) / 0.096), y)
+            cv2.line(frame, point(115), point(200), (20, 20, 20), 4)
+        obs = ContrastLaneTracker(vis, cam).detect(FramePacket(0, 0, frame))
+        assert (obs.note == "paired_rails") == expected

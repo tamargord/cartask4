@@ -4,8 +4,8 @@ Examples:
   # Safe stationary camera preview (NEVER sends motor commands):
   .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --dry-run --preview
 
-  # Full 60-90s autonomous recorded race (starts after typing YES, Q/Esc stops immediately):
-  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 90 --preview --record output/real-v2
+  # Full 60s autonomous recorded race (starts after typing YES, Q/Esc stops immediately):
+  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 60 --preview --record output/real-v2
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ WINDOW = "APEX v2 - Q or Esc to stop"
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/apex_v2_real_car.json"))
-    parser.add_argument("--seconds", type=float, default=90.0, help="Max drive duration (0..600)")
+    parser.add_argument("--seconds", type=float, default=60.0, help="Max drive duration (0..600)")
     parser.add_argument("--speed-cap", type=float, default=100.0, help="Upper cap on speed %% (0..100)")
     parser.add_argument("--dry-run", action="store_true", help="Camera/overlay only, never send UDP commands")
     parser.add_argument("--preview", action="store_true", help="Show live preview window")

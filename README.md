@@ -20,7 +20,7 @@ An end-to-end real-time autonomous driving framework for a Wi-Fi FPV miniature R
 
 ## Quick Start (KISS – Physical Car, Video Overlay, Simulator & Phone App)
 
-### 1. Drive the Physical RC Car (APEX v2 – Validated Sub-60s Lap Config)
+### 1. Drive the Physical RC Car (APEX v2 – 60-second run)
 
 Connect your computer to the RC car's Wi-Fi (`172.16.11.1`), place the car on the track straightaway (clockwise), and run:
 
@@ -30,8 +30,8 @@ Connect your computer to the RC car's Wi-Fi (`172.16.11.1`), place the car on th
   # Optional safe stationary camera check first (sends ZERO motor commands):
   .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --dry-run --preview
 
-  # Full 60-90 second autonomous recorded race (saves original.mp4, overlay.mp4, commands.csv):
-  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 90 --preview --record output/real-v2
+  # Full 60 second autonomous recorded race (saves original.mp4, overlay.mp4, commands.csv):
+  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 60 --preview --record output/real-v2
   ```
   Type `YES` to confirm the track is clear. Press **`Q`** or **`Esc`** at any time for an immediate 10-packet neutral emergency stop (`byte 128`).
 
@@ -251,7 +251,7 @@ https://github.com/naomital/my-car-control
 
 The framework has been validated across automated unit tests, closed-loop multi-turn simulations, offline FPV video benchmarks, and physical autonomous driving runs (see [docs/FINAL_RESULTS.md](docs/FINAL_RESULTS.md)):
 
-- **Sub-60s Multi-Lap Closed-Loop Performance**: On the calibrated `70 x 100 cm` 6-turn C-hairpin course (`pink_70x100`) with byte-quantized throttle/steering physics, `0.13 s` actuation latency, RTSP `YUV420p` chroma subsampling, and window glare, the car completes full laps in **`35.9–37.3` seconds** (`0` off-track exits across 90-second runs and `5/5` randomized seeds, `0` lost frames). On `white_45x130`, laps complete in **`27.9` seconds** (`0` exits), and on `LocalSimBackend` (`practice` / `compact`), laps complete in **`15.7 s` / `11.8 s`** (`0` exits).
+- **Historical simulation results before the latency update**: On the calibrated `70 x 100 cm` 6-turn C-hairpin course (`pink_70x100`) with byte-quantized throttle/steering physics, `0.13 s` actuation latency, RTSP `YUV420p` chroma subsampling, and window glare, the car completes full laps in **`35.9–37.3` seconds** (`0` off-track exits across 90-second runs and `5/5` randomized seeds, `0` lost frames). On `white_45x130`, laps complete in **`27.9` seconds** (`0` exits), and on `LocalSimBackend` (`practice` / `compact`), laps complete in **`15.7 s` / `11.8 s`** (`0` exits).
 - **Real Physical Car FPV Footage & Live Tracking**: Continuous `90.04 s` physical track recording (`2,133` frames at `23.7 FPS`) achieves **`99.7%` real-time lane tracking (`0` lost frames)** with calibrated throttle scheduling (`bytes 146–147`) targeting `~36–42 s` physical lap times.
 - **Automated Test Suite**: All `85` automated unit, safety-watchdog, protocol, and web-dashboard tests pass (`.venv/bin/python -m pytest -q`).
 

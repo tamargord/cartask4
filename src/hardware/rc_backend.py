@@ -14,6 +14,7 @@ from time import perf_counter, sleep
 
 import cv2
 
+from src.control.throttle import SigmaDeltaThrottle as _SigmaDeltaThrottle
 from src.core import CarBackend, CarModelConfig, DriveCommand, FramePacket, SafetyConfig, VideoMeta
 
 _BASE_PACKET = bytes.fromhex("ca 47 d5 00 00 00 00 00 66 80 80 80 00 00 80 99")
@@ -49,40 +50,6 @@ def encode_control_packet(
     return bytes(pkt), steer_byte, throttle_byte
 
 
-class _SigmaDeltaThrottle:
-    """First-order sigma-delta modulator for smooth fractional throttle bytes.
-
-    Because the RC car's UDP protocol only accepts integer throttle bytes
-    (e.g. 146 = slow hairpin, 147 = brisk cruise), plain rounding discards
-    fractional control demand across most of the speed curve. Accumulating
-    the fractional residual across camera frames (~24 Hz) produces a smooth
-    duty cycle averaged by the motor's ~0.42s mechanical inertia.
-    """
-
-    def __init__(self, car: CarModelConfig) -> None:
-        self._car = car
-        self._accum = 0.0
-
-    def reset(self) -> None:
-        self._accum = 0.0
-
-    def next_byte(self, speed_pct: float) -> int:
-        s = max(0.0, min(100.0, float(speed_pct)))
-        if s <= 0.0:
-            self._accum = 0.0
-            return self._car.stop_byte
-        lo = self._car.min_throttle_byte
-        hi = max(lo, self._car.max_throttle_byte)
-        target = lo + (s / 100.0) * (hi - lo)
-        base = int(target)
-        frac = target - base
-        self._accum += frac
-        if self._accum >= 1.0:
-            self._accum -= 1.0
-            return min(hi, base + 1)
-        return max(lo, min(hi, base))
-
-
 class PhysicalCarBackend(CarBackend):
     """Low-latency RTSP + UDP backend for the course RC car (172.16.11.1)."""
 
@@ -106,7 +73,8 @@ class PhysicalCarBackend(CarBackend):
             "OPENCV_FFMPEG_CAPTURE_OPTIONS",
             "rtsp_transport;udp|fflags;nobuffer|flags;low_delay|max_delay;0|reorder_queue_size;0",
         )
-        cap = cv2.VideoCapture(self._car.rtsp_url, cv2.CAP_FFMPEG)
+        # Frame-parallel decoding can queue nearly one frame per worker.
+        cap = cv2.VideoCapture(self._car.rtsp_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not cap.isOpened():
             cap.release()

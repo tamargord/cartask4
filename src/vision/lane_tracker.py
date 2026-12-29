@@ -256,13 +256,26 @@ class ContrastLaneTracker:
             if area < max(3, int(self.cfg.min_blob_area * 0.42)):
                 continue
             cx, cy = map(float, centers[i])
-            if bw > sw * 0.14 or bh > rh * 0.36 or (max(bw, bh) > 5 * max(1, min(bw, bh)) and area > 16):
+            # A transverse dash can look like a solid line in a tight bend.
+            # Its physical length stays short even when it spans many pixels.
+            if self.cfg.dash_length_m > 0 and bw >= 2 * bh and cy >= rh * 0.30:
+                drop = max(2.0, lo + cy - self.camera.horizon_ratio * sh)
+                width_m = 0.048 * bw / drop
+                if 0.012 <= width_m <= self.cfg.dash_length_m and area >= 0.12 * bw * bh:
+                    dashes.append((cx, cy, area))
+                    continue
+            # A lengthwise dash immediately under the camera is often taller
+            # than the distant rails. Keep it if it fits the dash profile.
+            vertical_dash = (self.cfg.ground_pursuit and cy > 0.42 * rh
+                             and bh > bw and bh <= rh * self.cfg.max_dash_height_ratio)
+            if not vertical_dash and (bw > sw * 0.14 or bh > rh * 0.36 or
+                                      (max(bw, bh) > 5 * max(1, min(bw, bh)) and area > 16)):
                 yy, xx = np.where(labels == i)
                 if len(xx) > 10:
                     rails.append((cx, cy, xx, yy))
                     rail_mask[yy, xx] = 255
                 continue
-            if bw > sw * 0.16 or bh > rh * 0.46 or area > self.cfg.max_blob_area or area < 0.14 * bw * bh:
+            if bw > sw * 0.16 or (not vertical_dash and bh > rh * 0.46) or area > self.cfg.max_blob_area or area < 0.14 * bw * bh:
                 continue
             dashes.append((cx, cy, area))
 
@@ -273,8 +286,15 @@ class ContrastLaneTracker:
         best: list[tuple[float, float, int]] = []
         best_score = -math.inf
         ray_x0 = float(np.clip(ref, sw * 0.22, sw * 0.78))
+        # Measure gaps in the road plane. Pixel distances shrink near the horizon.
+        ground = {}
+        if self.cfg.ground_pursuit and dashes:
+            gx, gz = self._project_to_ground(*np.asarray(dashes).T[:2], lo, sw, sh)
+            ground = dict(zip(dashes, zip(gx.tolist(), gz.tolist())))
         for seed in dashes:
-            if seed[1] < rh * 0.20:
+            if ground and ground[seed][1] > 0.29:
+                continue
+            if seed[1] < rh * (0.32 if self.cfg.dash_length_m > 0 else 0.20):
                 continue
             if rails and self._crosses_rail(rail_mask, ray_x0, float(rh - 3), seed[0], seed[1]):
                 continue
@@ -293,6 +313,17 @@ class ContrastLaneTracker:
                     dist = math.hypot(dx, dy)
                     if not (3.0 < dist < max(25.0, sw * 0.28)) or dy > rh * 0.08:
                         continue
+                    if ground:
+                        ax, az = ground[trail[-1]]
+                        bx, bz = ground[p]
+                        gap = math.hypot(bx - ax, bz - az)
+                        if not 0.012 < gap < self.cfg.max_chain_gap_z * 0.048:
+                            continue
+                        if len(trail) > 1:
+                            cx, cz = ground[trail[-2]]
+                            align = ((ax-cx)*(bx-ax) + (az-cz)*(bz-az)) / (gap * math.hypot(ax-cx, az-cz))
+                            if align < self.cfg.min_chain_align:
+                                continue
                     if rails and self._crosses_rail(rail_mask, x0, y0, p[0], p[1]):
                         continue
                     agreement = (dx * vx + dy * vy) / max(1e-6, dist * math.hypot(vx, vy))
@@ -305,6 +336,8 @@ class ContrastLaneTracker:
                 trail.append(chosen)
                 remain.remove(chosen)
             score = 14.0 * len(trail) + 0.15 * seed[2] - 0.34 * abs(seed[0] - ref)
+            # Prefer a nearby anchor over a long chain on the next leg of a bend.
+            score += self.cfg.near_dash_weight * seed[1] / rh
             if score > best_score:
                 best_score = score
                 best = trail
@@ -335,6 +368,11 @@ class ContrastLaneTracker:
                 r_u, i_r = min(right_candidates, key=lambda c: c[0])
                 if i_l == i_r or not (sw * 0.22 < (r_u - l_u) < sw * 0.94):
                     continue
+                # A dash and one edge are only half a lane apart. Treating them
+                # as a pair can reverse steering midway through a hairpin.
+                drop = max(2.0, row + lo - self.camera.horizon_ratio * sh)
+                if 0.048 * (r_u - l_u) / drop < self.cfg.paired_min_width_m:
+                    continue
                 mid = (l_u + r_u) * 0.5
                 if abs(mid - anchor) > sw * 0.18:
                     continue
@@ -358,6 +396,25 @@ class ContrastLaneTracker:
         if note == "single_border_offset":
             near_i, far_i = 0, len(z) - 1
             near_x = float(pts[near_i, 0])
+        elif note == "image_dash_chain" and self.cfg.dash_preview_m > 0:
+            # Preserve trail order through hairpins. Sorting by depth can select
+            # the returning leg or a distant fragment at the same depth.
+            arc = np.cumsum(np.hypot(np.diff(x), np.diff(z)))
+            distances = np.r_[0.0, arc]
+            preview = self.cfg.dash_preview_m
+            # Three aligned near marks followed by a depth reversal usually
+            # indicate the return lane. Keep its heading out of the controller.
+            if len(z) >= 5 and np.ptp(x[:3]) < 0.012 and np.any(np.diff(z[2:]) < 0):
+                preview = min(preview, float(arc[1]))
+            if self.cfg.ground_pursuit:
+                # Lookahead is measured from the car, not from the first visible dash.
+                preview = max(0.0, preview - math.hypot(x[0], z[0]))
+            samples = [0.0, preview, preview + self.cfg.dash_preview_m if self.cfg.ground_pursuit else 2 * preview]
+            x = np.interp(samples, distances, x)
+            z = np.interp(samples, distances, z)
+            near_i, far_i = 0, 1
+            near_x = float(pts[0, 0])
+            far_chain_hdg = float(np.clip((x[2] - x[0]) / max(0.10, z[2] - z[0]), -1, 1))
         else:
             order = np.argsort(z)
             z = z[order]
@@ -402,6 +459,9 @@ class ContrastLaneTracker:
         err = raw_err
         dz_span = max(0.05, float(z[far_i] - z[near_i])) if far_i != near_i else 0.10
         mid_hdg = float(np.clip((x[far_i] - x[near_i]) / max(0.09, dz_span), -1.0, 1.0))
+        if self.cfg.ground_pursuit and note == "image_dash_chain":
+            mid_hdg = float(np.clip(math.atan2(x[1], z[1]) / (math.pi / 4), -1, 1))
+            far_chain_hdg = float(np.clip(math.atan2(x[2], z[2]) / (math.pi / 4), -1, 1))
         # Left turns have a wider physical turning radius (R_min ~ 14.3 cm); when far dashes curve left
         # and the car is entering on the outside (err > 0), blend far-chain heading early to turn in cleanly.
         if far_chain_hdg < -0.25 and mid_hdg < 0.05:
@@ -409,6 +469,11 @@ class ContrastLaneTracker:
             heading = min(mid_hdg, (1.0 - w_far) * mid_hdg + w_far * far_chain_hdg)
         else:
             heading = mid_hdg
+        # Anticipate a bend only when near and far dashes agree on its direction.
+        if (note == "image_dash_chain" and abs(err) < 0.4 and abs(mid_hdg) > 0.06
+                and mid_hdg * far_chain_hdg > mid_hdg ** 2):
+            mix = float(np.clip(self.cfg.bend_preview_mix, 0.0, 1.0))
+            heading += mix * (far_chain_hdg - heading)
         upcoming_turn = max(abs(heading), abs(far_chain_hdg) * 0.85)
 
         edge_bias = 0.0
@@ -441,6 +506,13 @@ class ContrastLaneTracker:
             heading = a * heading + (1.0 - a) * self.previous.preview_heading
             edge_bias = 0.5 * edge_bias + 0.5 * self.previous.edge_bias
 
+        if self.cfg.ground_pursuit and self.previous is not None and self.last_time is not None:
+            dt = max(0.005, min(0.15, packet.timestamp - self.last_time))
+            bound = self.cfg.max_err_rate * dt
+            if bound > 0:
+                err = self.previous.lateral_error + float(np.clip(err - self.previous.lateral_error, -bound, bound))
+                heading = self.previous.preview_heading + float(np.clip(heading - self.previous.preview_heading, -bound, bound))
+        self.last_time = packet.timestamp
         if note == "image_dash_chain":
             new_chroma = float(np.linalg.norm(color - np.array([128.0, 128.0])))
             old_chroma = (
@@ -461,6 +533,9 @@ class ContrastLaneTracker:
             )
 
         center = tuple(to_full_px(float(px_u), float(px_v)) for px_u, px_v in pts)
+        # Mark the actual heading sample, including interpolated previews.
+        target_u, target_v = self._ground_to_roi(x[far_i], z[far_i], lo, sw, sh)
+        target = to_full_px(float(target_u), float(target_v))
         left_px: list[tuple[int, int]] = []
         right_px: list[tuple[int, int]] = []
         for r_cx, _, xx, yy in rails:
@@ -487,7 +562,7 @@ class ContrastLaneTracker:
             center_pixels=center,
             left_border_pixels=tuple(left_px),
             right_border_pixels=tuple(right_px),
-            target_pixel=center[min(2, len(center) - 1)],
+            target_pixel=target,
             dash_count=len(best) if note == "image_dash_chain" else 0,
             note=note,
         )

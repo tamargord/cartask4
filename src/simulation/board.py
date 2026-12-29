@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from src.core import CarBackend, CarModelConfig, DriveCommand, FramePacket, VideoMeta
+from src.control.throttle import SigmaDeltaThrottle
 from src.simulation.backends import _simulate_rtsp_yuv420_and_glare
 
 
@@ -282,6 +283,7 @@ class BoardSimBackend(CarBackend):
         self.samples = 0
         self.departed = False
         self.stopped = False
+        self._throttle = SigmaDeltaThrottle(self.cm)
         self.pending = deque([DriveCommand.stop()] * max(1, round(self.cm.latency_s * self.FPS)))
 
         self._render_board_texture()
@@ -330,7 +332,7 @@ class BoardSimBackend(CarBackend):
         cm = self.cm
         target_lock = (cmd.wheel - 50.0) / 50.0
         span = max(1, cm.max_throttle_byte - cm.min_throttle_byte)
-        raw = round(cm.min_throttle_byte + span * cmd.speed / 100.0)
+        raw = self._throttle.next_byte(cmd.speed)
         gross = cm.max_speed_mps * (raw - cm.min_throttle_byte) / span if cmd.speed > 0.0 else 0.0
         dt = 1.0 / (self.FPS * 4)
         for _ in range(4):

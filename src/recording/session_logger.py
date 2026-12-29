@@ -30,7 +30,7 @@ class SessionLogger:
         self._ovr = cv2.VideoWriter(str(self._ovr_path), fourcc, self.fps, (self.width, self.height))
         self._csv_file: TextIO = self._csv_path.open("w", newline="", encoding="utf-8")
         self._writer = csv.writer(self._csv_file)
-        self._writer.writerow(["time", "frame", "wheel", "speed", "state", "confidence", "cte"])
+        self._writer.writerow(["time", "frame", "wheel", "speed", "state", "confidence", "cte", "source", "dash_count", "heading"])
         self._rows = 0
 
     def write(
@@ -58,6 +58,7 @@ class SessionLogger:
             lane.state.value,
             f"{lane.confidence:.3f}",
             f"{lane.lateral_error:.4f}",
+            lane.note, lane.dash_count, f"{lane.preview_heading:.4f}",
         ])
         self._rows += 1
 

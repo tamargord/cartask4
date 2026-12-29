@@ -27,6 +27,8 @@ class SafetySupervisor:
         self._trip_reason = ""
         self._last_frame_ts: float | None = None
         self._consecutive_lost = 0
+        self._recovering = False
+        self._confirmed = 0
 
     @property
     def estop_latched(self) -> bool:
@@ -60,6 +62,8 @@ class SafetySupervisor:
 
         if lane.state == TrackingState.LOST:
             self._consecutive_lost += 1
+            self._recovering = self._cfg.stop_on_lost and self._cfg.resume_dash_frames > 0
+            self._confirmed = 0
         else:
             self._consecutive_lost = 0
 
@@ -73,6 +77,13 @@ class SafetySupervisor:
                 True, "lane_lost_timeout", False, self._consecutive_lost
             )
 
+        if self._recovering:
+            centered = (lane.state == TrackingState.TRACKING and lane.dash_count >= 2
+                        and abs(lane.lateral_error) < 0.65)
+            self._confirmed = self._confirmed + 1 if centered else 0
+            if self._confirmed < self._cfg.resume_dash_frames:
+                return DriveCommand.stop(), SafetyStatus(True, "confirm_centerline", False, 0)
+            self._recovering = False
         self._last_frame_ts = frame_ts
         try:
             safe = cmd.clamped()

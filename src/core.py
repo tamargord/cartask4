@@ -135,6 +135,12 @@ class VisionConfig:
     roi_top_width_ratio: float = 0.85
     roi_bottom_width_ratio: float = 1.0
     lookahead_ratio: float = 0.48
+    dash_preview_m: float = 0.0
+    ground_pursuit: bool = False
+    near_dash_weight: float = 0.0
+    dash_length_m: float = 0.0
+    paired_min_width_m: float = 0.0
+    bend_preview_mix: float = 0.0
     num_scanlines: int = 8
     gating_width_ratio: float = 0.22
     blur_kernel: int = 5
@@ -259,6 +265,7 @@ class SafetyConfig:
     heartbeat_s: float = 0.05
     stop_burst_count: int = 10
     stop_on_lost: bool = False
+    resume_dash_frames: int = 0
 
 
 @dataclass
@@ -275,6 +282,12 @@ class ApexConfig:
             raise ValueError("Invalid ROI bounds")
         if self.vision.work_width < 80:
             raise ValueError("work_width must be >= 80")
+        if not 0.0 <= self.vision.bend_preview_mix <= 1.0:
+            raise ValueError("bend_preview_mix must be in [0, 1]")
+        for value in (self.vision.dash_preview_m, self.vision.dash_length_m,
+                      self.vision.paired_min_width_m, self.vision.near_dash_weight):
+            if not math.isfinite(value) or value < 0:
+                raise ValueError("Dash and border parameters must be finite and nonnegative")
         if not (0.0 < self.vision.ema_alpha <= 1.0):
             raise ValueError("ema_alpha must be in (0, 1]")
         if not (0.0 <= self.control.min_speed <= self.control.max_speed <= 100.0):
