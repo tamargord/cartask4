@@ -69,12 +69,19 @@ class PhysicalCarBackend(CarBackend):
         self._throttle = _SigmaDeltaThrottle(car_cfg)
 
     def open(self) -> None:
+        capture_key = "OPENCV_FFMPEG_CAPTURE_OPTIONS"
+        restore = capture_key not in os.environ
         os.environ.setdefault(
             "OPENCV_FFMPEG_CAPTURE_OPTIONS",
             "rtsp_transport;udp|fflags;nobuffer|flags;low_delay|max_delay;0|reorder_queue_size;0",
         )
         # Frame-parallel decoding can queue nearly one frame per worker.
-        cap = cv2.VideoCapture(self._car.rtsp_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
+        try:
+            cap = cv2.VideoCapture(self._car.rtsp_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
+        finally:
+            # nobuffer is for live RTSP. Leaving it set can drop the first frame of MP4 replays.
+            if restore:
+                os.environ.pop(capture_key, None)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not cap.isOpened():
             cap.release()

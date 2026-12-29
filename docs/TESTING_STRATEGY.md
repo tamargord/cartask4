@@ -23,7 +23,7 @@ Executed automatically via `pytest`:
 .venv/bin/python -m pytest -q
 ```
 
-Key test suites (75+ automated tests across `tests/`):
+Key test suites (94 automated tests across `tests/`):
 
 - **APEX v2 Modular Pipeline (`tests/test_v2_pipeline.py`)**:
   - Connected-component dash selection, short perspective lookahead, paired-rail fallback and bounded HOLDING.
@@ -54,7 +54,7 @@ Both locally implemented simulators obey a **strict blindfold contract**: the `D
    - Generates physical-scale `70 x 100 cm` 6-turn C-hairpin courses (`pink_70x100`, `white_70x100`) and a narrow `45 x 130 cm` course (`white_45x130`) on a tiled floor, applies calibrated byte-quantized motor/steering dynamics, `0.13 s` lag, RTSP `YUV420p` 4:2:0 chroma subsampling (`--rtsp-fidelity`), window glare (`--window-glare`), and randomized disturbances (`--randomize`), and checks strict lane containment.
    - Run:
      ```bash
-     .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --boards pink_70x100 white_70x100 white_45x130 --duration 90 --rtsp-fidelity --window-glare
+     .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_precision.json --boards pink_70x100 white_70x100 white_45x130 --duration 90 --rtsp-fidelity --window-glare
      ```
    - **Acceptance Gate**: Full laps completed well under 60 seconds (`~28–38 s/lap`) across all courses with `0` off-track exits and `0` lost-lane frames.
 
@@ -62,12 +62,12 @@ Both locally implemented simulators obey a **strict blindfold contract**: the `D
 
 ### Tier 3: Offline Real-Car FPV Video Regression
 
-Every physical run recorded via `SessionLogger` produces an unmodified `original.mp4`. Before deploying any code change to the car, we replay recorded physical runs covering challenging real-world conditions (tight 180-degree hairpins, morning window backlight, evening indoor lighting, and off-board floor excursions):
+Every physical run recorded via `SessionLogger` produces an unmodified `original.mp4`. The regression protocol replays recorded physical runs covering challenging real-world conditions (tight 180-degree hairpins, morning window backlight, evening indoor lighting, and off-board floor excursions):
 
 ```bash
 .venv/bin/python -m src.benchmark.sim_runner \
-  --config configs/apex_v2_real_car.json \
-  --videos output/real-v2/20261229-101118/original.mp4 \
+  --config configs/apex_v2_precision.json \
+  --videos races/20261229-223702/original.mp4 \
   --record output/replay-check
 ```
 
@@ -80,7 +80,7 @@ Every physical run recorded via `SessionLogger` produces an unmodified `original
 
 ### Tier 4: Supervised Physical Hardware Acceptance Protocol
 
-Physical trials follow a strict three-stage safety progression (`src/hardware/drive_v2.py` or `python -m src.web --car`):
+Physical trials follow a strict three-stage safety progression (`src/hardware/drive_v2.py` with optional `--phone`):
 
 1. **Stage A – Stationary Dry-Run Preflight (`--dry-run --preview`)**:
    - Connects to `rtsp://172.16.11.1/live/ch00_1` without sending UDP motor packets.
@@ -88,6 +88,13 @@ Physical trials follow a strict three-stage safety progression (`src/hardware/dr
 2. **Stage B – Short Supervised Turn Check (`--seconds 15 --preview --record output/real-v2`)**:
    - Requires explicit `YES` operator confirmation with physical power switch accessible.
    - Verifies clean entry and exit through Turn 1 and the 180-degree hairpin, plus instant neutral stop (`byte 128`, 10-packet burst) on `Q`/`Esc` or timer completion.
-3. **Stage C – Full Autonomous 60s–90s Multi-Lap Race (`--seconds 90 --preview --record output/real-v2`)**:
+3. **Stage C – Full Autonomous 60s Race (`--seconds 60 --preview --record output/real-v2`)**:
    - Zero human intervention during driving.
-   - Records synchronized `original.mp4`, `overlay.mp4`, and frame-aligned `commands.csv` at native camera FPS for post-race audit.
+   - Records synchronized `original.mp4`, `overlay.mp4`, and frame-aligned `commands.csv` with variable playback intervals from host capture times. Check the capture indices for gaps.
+
+
+## Submission checks
+
+The final automated suite passed 94 tests on the development Mac. Tests include HTTP endpoints on loopback, the single-thread camera configuration, stop and reacquisition, and variable-rate MP4 export. Loopback permission is required. The 5 ms offline processing target above remains a stretch goal. See [measured results](FINAL_RESULTS.md).
+
+The iPhone displayed the live simulation and changing telemetry over its personal hotspot. The first Wi-Fi network failed to connect. For a repeat check, launch the simulation with `--phone`. Confirm that the phone displays the same steering and speed as the laptop, then request a stop and verify that the session ends. Repeat in camera-only mode before a supervised physical run. Never rely on the phone alone for emergency shutdown.

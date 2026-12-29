@@ -79,6 +79,7 @@ class DrivingPipeline:
         max_frames: int | None = None,
         logger: SessionLogger | None = None,
         speed_cap: float = 100.0,
+        cancelled: Callable[[], bool] | None = None,
         on_step: Callable[[FramePacket, LaneObservation, DriveCommand, object | None], bool] | None = None,
     ) -> RunMetrics:
         self.reset()
@@ -106,6 +107,8 @@ class DrivingPipeline:
                     cmd = DriveCommand(wheel=cmd.wheel, speed=cap)
                     self.controller.notify_actual_command(cmd)
 
+                if cancelled and cancelled():
+                    break
                 backend.send_command(cmd)
 
                 total += 1

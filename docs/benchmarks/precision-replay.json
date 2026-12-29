@@ -1,0 +1,30 @@
+[
+  {
+    "source": "recorded_video",
+    "video": "output/submission/races/20261229-223702/original.mp4",
+    "fps_source": 23.68,
+    "frames": 1425,
+    "tracking_pct": 99.9,
+    "holding_frames": 1,
+    "lost_frames": 0,
+    "avg_latency_ms": 6.07,
+    "avg_fps": 157.1,
+    "steering_zigzag": 1.7,
+    "wheel_range": "0.0-100.0",
+    "speed_range": "25.0-32.0"
+  },
+  {
+    "source": "recorded_video",
+    "video": "output/submission/races/20261229-222846/original.mp4",
+    "fps_source": 23.41,
+    "frames": 1406,
+    "tracking_pct": 100.0,
+    "holding_frames": 0,
+    "lost_frames": 0,
+    "avg_latency_ms": 5.89,
+    "avg_fps": 162.2,
+    "steering_zigzag": 1.4,
+    "wheel_range": "0.0-100.0",
+    "speed_range": "25.0-32.0"
+  }
+]

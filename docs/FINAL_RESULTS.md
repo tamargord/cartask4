@@ -1,87 +1,52 @@
-# Framework Results, Training Mechanism & Benchmarks
+# APEX Precision · Results and conclusions
 
-**Course:** Introduction to Software Engineering (Ex4 – The Amazing Race)  
-**Institution:** Ariel University  
-**Authors:** Avigail Keinan, Tamar  
+The controller completed a lap in **35.33 seconds** in the recorded closed-loop simulation. The latest physical recording shows a return to the starting straight around 45 seconds into the run. A front camera alone cannot establish the exact crossing time or whether every wheel stayed inside the lane.
 
----
+## How the controller works
 
-## 1. Executive Summary
+The camera supplies forward-facing images. The detector estimates the road surface, extracts high-contrast markings and checks whether neighboring dashes could belong to one continuous path. It projects the marks onto the road plane and selects a point about 23 cm ahead. When dashes disappear in a bend, it can estimate the lane from both edges or from one edge and the estimated lane width.
 
-We designed, calibrated, and validated **APEX v2**, an end-to-end real-time autonomous driving framework for a Wi-Fi FPV miniature RC car (`172.16.11.1`, RTSP camera stream + 16-byte UDP control protocol). A single unified `DrivingPipeline` (`ContrastLaneTracker` -> `AdaptivePidController` -> `SafetySupervisor` -> `SessionLogger`) operates across recorded FPV videos, our closed-loop simulators, and the physical RC car without human driving intervention.
+The controller combines lateral error, its rate of change, preview heading and predicted steering already in flight. It limits abrupt steering changes and reduces speed in bends. A lost observation stops the vehicle. Resuming requires three consecutive tracking observations with at least two dashes and normalized lateral error below 0.65 in magnitude.
 
-- **Sub-60s Lap Requirement Met with Wide Margin**: Calibrating our motor and steering-drag model directly to empirical floor measurements of our physical RC car (`bytes 145..149`) identified that `byte 145` under full-lock steering scrub crawled at `~2.3 cm/s` (`~82 s/lap`), whereas scheduling **`byte 146`** (`min_speed = 42%`) through tight 180-degree hairpins and **`byte 147–148`** (`max_speed = 84%`) on clear straights with early preview braking achieves **`35.9–37.3 s` full laps** on the `70 x 100 cm` 6-turn C-hairpin course (`pink_70x100`) and **`27.9 s` full laps** on `white_45x130` with **`0` off-track exits and `0` lost frames**.
-- **Real Physical FPV Video & Hardware Tracking**: Across `2,133` frames (`90.04 s` at `23.7 FPS`) of continuous physical track driving (`20261229-102453`) as well as morning window-backlight (`20261229-101118`) and evening indoor lighting (`20261228-210300`) sessions, the detector achieves **`96.4%–99.7%` real-time tracking with `0` lost frames**, while promptly detecting off-board floor excursions (`20261229-091820`) and commanding neutral stop (`byte 128`).
+## Calibration and benchmark method
 
----
+This is an image-processing controller with calibrated parameters. There are no trained neural-network weights. We compared command histories and FPV recordings, then varied preview distance and steering response in closed-loop simulation. The [tuner](../src/benchmark/tuner.py) provides coordinate and randomized search. Its score rewards progress and completed laps, heavily penalizes exits, and also accounts for lateral error, wheel boundary time and tracking.
 
-## 2. Training, Calibration & Optimization Mechanism (To Do #7)
+The [lag estimator](../src/benchmark/steering_lag.py) compares steering with horizontal background motion. The peak shifted from 13 frames (0.538 s) in run 222229 to 4 frames (0.165 s) in 222846 after a set of changes including single-thread decoding. This measures the combined response of the car and video path. We cannot isolate the effect of any one change from these two trials.
 
-Our training and calibration pipeline combines **empirical hardware system identification** from recorded physical runs with **automated closed-loop coordinate + random parameter search** (`src/benchmark/tuner.py`):
+### Closed-loop results
 
-### 2.1 Empirical Physical Car Identification (`configs/apex_v2_real_car.json`)
+The 70 × 100 cm pink course has sharp right turns and linked left bends. Each 60-second trial used clockwise driving, simulated video chroma subsampling and glare. The simulator measured position independently of the controller. The first row is the recorded simulation. The other rows use randomized starts and image noise.
 
-| Hardware Parameter | Calibrated Value | Physical Measurement Basis |
-|---|---|---|
-| `steer_center_byte` | `108` | Mechanical neutral trim for straight-line tracking (eliminates drift at byte `128`) |
-| `steer_left_span` / `curvature_left` | `58` (min byte `50`) -> `R_min_left ≈ 14.3 cm` | Measured left turning radius; compensated via `left_steer_gain = 2.85` |
-| `steer_right_span` / `curvature_right` | `86` (max byte `194`) -> `R_min_right ≈ 9.6 cm` | Clears `R = 9.5–10.0 cm` 180-degree clockwise hairpins via `right_steer_gain = 1.18` |
-| `min_throttle_byte` .. `max_throttle_byte` | `144 .. 148` (`stop_byte = 128`) | Measured floor speeds: `byte 145` full-lock `~0.023 m/s`; `byte 146` full-lock `~0.056 m/s`, straight `~0.088 m/s`; `byte 147` straight `~0.141 m/s`; `byte 148` straight `~0.195 m/s` |
-| `min_speed` / `max_speed` | `42.0%` / `84.0%` (`speed_power = 0.50`) | Drives tight turns smoothly at `byte 146` (2.4x faster than `byte 145` without overshoot) and clear straights at `byte 147–148`, braking early before bends |
-| `latency_s` / `delay_comp` | `0.13 s` / `0.70` | Stateful `_PendingYawEstimator` integrates in-flight UDP commands to prevent corner-exit oscillation |
+| Trial | First lap (s) | Mean lateral error (mm) | Wheel over boundary (s) | Body exits |
+|---|---:|---:|---:|---:|
+| Standard | 35.33 | 17.0 | 0.70 | 0 |
+| Seed 1 | 34.64 | 17.0 | 0.95 | 0 |
+| Seed 2 | 35.12 | 16.7 | 0.71 | 0 |
+| Seed 3 | 35.17 | 16.9 | 0.69 | 0 |
+| Seed 4 | 35.49 | 17.1 | 0.78 | 0 |
 
-### 2.2 Automated Parameter Search (`src/benchmark/tuner.py`)
+Across the same five starts, increasing the preview from 22 to 23 cm reduced average wheel boundary time from 1.22 to 0.77 seconds per minute. Mean lateral error changed only slightly, from 17.12 to 16.94 mm. Wheel crossings still occurred. The simulator counts a body exit separately from a wheel crossing. These trials were used for tuning and do not establish performance on an unseen course.
 
-```bash
-.venv/bin/python -m src.benchmark.tuner --base configs/apex_v2_real_car.json --out output/tuned_config.json
-```
+We also varied the simulated delay while keeping the control profile fixed. First laps took 34.15–37.24 s. At 0.22 s delay the car exited after the first lap. [Trial records](benchmarks/precision.json)
 
-`tuner.py` runs coordinate descent followed by random multi-parameter perturbations across `pink_70x100`, `white_70x100`, and `white_45x130`, scoring each episode by lap progress, completed laps, zero-exit bonus, cross-track error (CTE), and tracking uptime.
+### Physical recordings and offline replay
 
----
+| Run on 29 December 2026 | Logged interval | Saved frames | Dashes / two edges / one edge | Missing capture indices |
+|---|---:|---:|---:|---:|
+| 22:28:46 · previous setup | 60.026 s | 1,406 | 1,269 / 2 / 135 | 93 |
+| 22:37:02 · selected run | 60.128 s | 1,425 | 1,319 / 7 / 99 | 79 |
 
-## 3. Closed-Loop Simulation Benchmarks (To Do #7 & #11)
+The driving logs reported tracking throughout both runs. In the selected run 106 samples relied on boundaries. A tracking flag does not establish lane compliance. The original runs predate automatic configuration snapshots, so their exact launch arguments cannot be independently recovered from the CSV.
 
-Reproducible via:
+Reprocessing the two videos with Precision gave 100.0% tracking on 222846 and 99.9% on 223702 (one held frame, zero lost). Processing averaged 5.89 and 6.07 ms per frame respectively on the development laptop. This offline test measures detection and computation. Its commands cannot change a previously recorded trajectory. [Replay records](benchmarks/precision-replay.json)
 
-```bash
-.venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --boards pink_70x100 white_70x100 white_45x130 --duration 90 --direction cw --rtsp-fidelity --window-glare --out-json docs/benchmarks/apex_v2_runs.json
-.venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2.json --local practice compact --duration 60
-```
+## Recording integrity
 
-| Simulator & Course | Layout Geometry | Duration | Completed Laps (Progress) | First / Best Lap | Off-Track Exits | Mean CTE | Tracking (%) | Lost Frames |
-|---|---|---:|---|---:|---:|---:|---:|---:|
-| `BoardSimBackend` – `pink_70x100` | `70 x 100 cm` 6-turn C-hairpin (RTSP + glare) | `90 s` | **2 (`2.42` laps)** | **`36.5 s` / `36.5 s`** | **0** | `21.6 mm` | **98.0%** | **0** |
-| `BoardSimBackend` – `white_70x100` | `70 x 100 cm` 6-turn C-hairpin (RTSP + glare) | `90 s` | **2 (`2.50` laps)** | **`37.0 s` / `35.9 s`** | **0** | `23.4 mm` | **97.9%** | **0** |
-| `BoardSimBackend` – `white_45x130` | `45 x 130 cm` narrow hairpin stadium (RTSP + glare) | `90 s` | **3 (`3.24` laps)** | **`28.4 s` / `27.8 s`** | **0** | `14.0 mm` | **98.4%** | **0** |
-| `BoardSimBackend` – `pink_70x100` (`5` random seeds) | Random spawn + illumination + sensor noise | `45 s` x 5 | **1 (`1.26–1.28` laps)** | **`35.9–36.7 s`** | **0 / 5** | `21.8–23.4 mm` | **97.8–98.3%** | **0** |
-| `LocalSimBackend` – `practice` | Synthetic oval FPV circuit | `35 s` | **2 full laps** | **`15.7 s`** | **0** | `< 35 mm` | **96.9%** | **0** |
-| `LocalSimBackend` – `compact` | Compact oval FPV circuit | `35 s` | **2 full laps** | **`11.8 s`** | **0** | `< 40 mm` | **96.0%** | **0** |
+Each race folder contains original.mp4, overlay.mp4 and commands.csv. The CSV records host time in seconds on a monotonic clock, capture index, wheel and speed percentages, state, confidence, normalized lateral error, observation source, dash count and heading. Subtract the first time to get elapsed seconds. The capture index can jump because the live loop reads the newest available image.
 
-Machine-readable benchmark output: [apex_v2_runs.json](benchmarks/apex_v2_runs.json).
+The physical exports use the logged timestamps for video playback. Both streams were checked frame by frame against the original files. All 5,662 decoded images matched exactly and the largest timing discrepancy was below 0.05 ms. The export preserves every saved sample, including gaps. It cannot recover camera images never delivered to the control loop. The simulator recorded all 1,500 frames at 25 fps.
 
----
+## Conclusion
 
-## 4. Physical Car Recordings & Real-Video Benchmarks (To Do #6, #9, #11)
-
-Reproducible on any recorded FPV video via:
-
-```bash
-.venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --videos path/to/original.mp4 --record output/video-overlay
-```
-
-| Physical Session | Lighting / Track Scenario | Frames (Duration) | Tracking (%) | Holding / Lost | Command Audit & Behaviour |
-|---|---|---:|---:|---:|---|
-| `20261229-102453` | Continuous physical run (`pink_70x100`, CW, daylight) | `2,133` (`90.04 s`) | **99.7%** | `6` / **0** | Zero lane losses; upgraded schedule issues `{146: 1678, 147: 455}` (`~37 s/lap` target vs `82 s` at old byte `145`) |
-| `20261229-101118` | Direct morning window backlight (`pink_70x100`, CW) | `1,074` (`45.01 s`) | **96.4%** | `39` / **0** | Backlight contrast scaling keeps dash lock facing sunlit window; clears 180-deg hairpin |
-| `20261228-210300` | Evening artificial indoor light (`pink_70x100`, CW) | `978` (`41.3 s`) | **98.9%** | `11` / **0** | Smooth centerline tracking and zero false border jumps |
-| `20261229-090723` | Tight 180-degree hairpin entry (`pink_70x100`, CW) | `761` (`32.4 s`) | **92.0%** | `61` / **0** | `single_border_offset` maintains full right lock continuously through hairpin |
-| `20261229-091820` | Off-board gray tile floor excursion safety check | `353` (`15.0 s`) | `73.7%` | `42` / `51` | CIE-LAB surface gate detects leaving pink board (`surface_changed`) and commands `speed = 0%` |
-
----
-
-## 5. Engineering Conclusions & Limitations
-
-1. **Overcoming Full-Lock Tire Scrub Drag Without Corner Overshoot**: Empirical telemetry revealed that `byte 145` loses over half its speed to front-wheel scrub friction at full steering lock (`~2.3 cm/s`), causing >60-second lap times. Shifting minimum cornering throttle to `byte 146` (`~5.6 cm/s` at full lock) while accelerating to `byte 147–148` only inside the narrow straightaway deadband (`|error|, |heading| < 0.08`) cuts lap time in half (`~37 s`) while entering every corner at calm, controllable speed.
-2. **Directional Morphological Stroke Extraction & Single-Border Hairpin Guidance**: Using directional blackhat/tophat kernels eliminates false step-edge detections along the outer cut edge of white poster boards against darker room floors, while arc-ordered inward normal offsetting (`single_border_offset`) bridges temporary dash dropouts inside tight `R = 9.5–12 cm` 180-degree hairpins.
-3. **Physical Hardware Constraints**: Because the car's left mechanical steering lock has a wider turning radius (`R_min_left ≈ 14.3 cm`) than its right lock (`R_min_right ≈ 9.6 cm`), clockwise operation is optimal on `70 x 100 cm` courses where the tightest 180-degree hairpins turn right. Battery voltage also shifts motor speed slightly over long sessions; `--speed-cap` in `src/hardware/drive_v2.py` allows quick pace adjustment before a race without modifying code.
+The main improvement was earlier steering with a shorter measured response delay. The remaining risk is steering through a tight bend when the inner dash disappears. In class, record the full track and both start-line crossings from above alongside the onboard evidence. Count only complete laps that stayed in the lane.

@@ -54,6 +54,7 @@ class VideoFileBackend(CarBackend):
         raw_n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         self._count = raw_n if raw_n > 0 else None
         self._idx = 0
+        self._previous_pts = -1.0
         self._cap = cap
 
     def read_frame(self) -> FramePacket | None:
@@ -62,7 +63,11 @@ class VideoFileBackend(CarBackend):
         ok, frame = self._cap.read()
         if not ok:
             return None
-        ts = self._idx / self._fps
+        # Preserve the intervals in variable-rate race exports when available.
+        ts = float(self._cap.get(cv2.CAP_PROP_POS_MSEC)) / 1000.0
+        if not np.isfinite(ts) or ts <= self._previous_pts:
+            ts = max(self._idx / self._fps, self._previous_pts + 1.0 / self._fps)
+        self._previous_pts = ts
         pkt = FramePacket(timestamp=ts, frame_idx=self._idx, image=frame)
         self._idx += 1
         return pkt

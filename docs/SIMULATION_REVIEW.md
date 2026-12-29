@@ -150,8 +150,7 @@ Validation will consider:
 - Motion blur.
 - Lane departure behavior.
 
-Unknown physical parameters will be calibrated
-when the RC car is available.
+The measured response and limits of the calibration are documented in [the results](FINAL_RESULTS.md).
 
 ## 9. Acceptance Criteria
 
@@ -163,12 +162,10 @@ when the RC car is available.
 - The simulation supports repeatable experiments.
 - Similarity to real FPV footage is documented.
 
-## 10. Final Implementation & Sim-to-Real Validation
+## 10. Final selection
 
-Both closed-loop FPV simulation environments are implemented natively inside this repository:
+The Precision demonstration uses BoardSimBackend in src/simulation/board.py. It renders the poster, dashed center and solid boundaries over a tiled floor. The pink 70 × 100 cm course has two tight right hairpins and two inner left turns. The same driver can also run on white boards. LocalSimBackend remains available for simpler practice layouts.
 
-- **`LocalSimBackend` (`src/simulation/backends.py` & `simulator.py`)**: Lightweight OpenCV perspective pinhole camera and kinematic bicycle model supporting `practice` and `compact` oval circuits as well as live smartphone/web dashboard streaming (`python -m src.web`).
-- **`BoardSimBackend` (`src/simulation/board.py`)**: Analytical $C^1$-continuous poster-board simulator generating physical-scale `70 x 100 cm` 6-turn C-hairpin circuits (`pink_70x100`, `white_70x100` — including two tight `R = 10 cm` 180-degree hairpins and two `90`-degree left inner turns) and a narrow `45 x 130 cm` course (`white_45x130`) over a tiled room floor. It models byte-quantized throttle response (`bytes 144..148`), steering scrub drag, asymmetric turning curvature (`7.0 m^-1` left vs `10.4 m^-1` right), `0.13 s` actuation lag, RTSP H.264 `YUV420p` (`4:2:0`) chroma subsampling, window glare, and seeded random disturbances.
-- **Strict Blindfold Contract**: Ground-truth vehicle pose and spline coordinates are restricted exclusively to lap timing and lane-containment scoring; the `DrivingPipeline` receives only raw BGR camera images.
+The physical and simulated backends share fractional throttle scheduling over bytes 144–152. Precision sets a 0.17 s delay and asymmetric curvature limits of 7.0 and 10.4 inverse meters. The simulator rounds delay to whole frames at 25 fps. Optional glare, chroma subsampling and image noise approximate camera artifacts. Real Wi-Fi jitter, lighting, battery state and tire slip remain sources of uncertainty.
 
-See [FINAL_RESULTS.md](FINAL_RESULTS.md) for complete benchmark tables and real-car telemetry comparisons.
+The driver receives only images and capture times. Course geometry is used for rendering, timing and scoring. See [the benchmarks](FINAL_RESULTS.md) for results and limitations.

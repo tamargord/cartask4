@@ -1,0 +1,6 @@
+{
+  "samples": 1425,
+  "elapsed_s": 60.1283,
+  "skipped_indices": 79,
+  "timing": "Variable frame rate from commands.csv. No missing camera frames reconstructed."
+}
