@@ -28,13 +28,8 @@ from src.core import CarModelConfig, ControlConfig, DriveCommand, LaneObservatio
 _ERROR_PER_RAD = 0.766
 _SURE_CONFIDENCE = 0.25
 _LONG_TURN_LOCK = 0.70
-_SPEED_CURVE_NORM: tuple[tuple[float, float], ...] = (
-    (0.0, 0.0),
-    (29.7, 0.29 / 0.74),
-    (45.9, 0.485 / 0.74),
-    (59.5, 0.56 / 0.74),
-    (100.0, 1.0),
-)
+# Simplified, unvalidated normalized motor model; physical response must be measured.
+_SPEED_CURVE_NORM: tuple[tuple[float, float], ...] = ((0.0, 0.0), (100.0, 1.0))
 
 
 def _interp_curve(points: tuple[tuple[float, float], ...], x: float) -> float:

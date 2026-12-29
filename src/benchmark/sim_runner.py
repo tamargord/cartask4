@@ -1,8 +1,8 @@
-"""Benchmark our APEX v2 DrivingPipeline on local tracks or real poster-board tracks.
+"""Benchmark our APEX v2 DrivingPipeline on local tracks or procedural poster-board tracks.
 
 Usage examples:
   python -m src.benchmark.sim_runner --local practice compact --duration 60
-  python -m src.benchmark.sim_runner --ref-sim /path/to/Autonomous-RC --boards pink_70x100 white_70x100_a white_70x100_b white_45x130
+  python -m src.benchmark.sim_runner --boards pink_70x100 white_70x100 white_45x130
 """
 
 from __future__ import annotations
@@ -15,12 +15,13 @@ from typing import Any
 from src.core import ApexConfig
 from src.pipeline import DrivingPipeline
 from src.recording.session_logger import SessionLogger
-from src.simulation.backends import ExternalBoardSimBackend, LocalSimBackend, VideoFileBackend
+from src.simulation.backends import LocalSimBackend, VideoFileBackend
+from src.simulation.board import BoardSimBackend, BOARDS
 
 
 def run_one(
     cfg: ApexConfig,
-    backend: LocalSimBackend | ExternalBoardSimBackend | VideoFileBackend,
+    backend: LocalSimBackend | BoardSimBackend | VideoFileBackend,
     *,
     speed_cap: float = 100.0,
     record_dir: Path | None = None,
@@ -60,14 +61,7 @@ def main() -> None:
     parser.add_argument("--speed-cap", type=float, default=100.0)
     parser.add_argument("--direction", choices=("cw", "ccw"), default="cw")
     parser.add_argument("--local", nargs="*", default=None, help="Local tracks: practice compact")
-    parser.add_argument("--ref-sim", type=Path, default=None, help="Path to Autonomous-RC checkout")
-    parser.add_argument(
-        "--boards",
-        nargs="*",
-        default=["pink_70x100", "white_70x100_a", "white_70x100_b", "white_45x130"],
-    )
-    parser.add_argument("--ref-config", type=str, default="config.live_v8.yaml")
-    parser.add_argument("--real-car-physics", action="store_true", help="Use config's physical byte ranges & empirical floor speeds")
+    parser.add_argument("--boards", nargs="*", choices=tuple(BOARDS), default=None)
     parser.add_argument("--rtsp-fidelity", action="store_true", help="Simulate H.264 YUV420p 4:2:0 chroma subsampling")
     parser.add_argument("--window-glare", action="store_true", help="Simulate specular window glare on board")
     parser.add_argument("--randomize", action="store_true")
@@ -97,17 +91,15 @@ def main() -> None:
             results.append(res)
             print(json.dumps(res, ensure_ascii=False))
 
-    if args.ref_sim is not None:
-        for board in args.boards:
-            backend = ExternalBoardSimBackend(
-                args.ref_sim,
+    if args.boards is not None:
+        for board in args.boards or list(BOARDS):
+            backend = BoardSimBackend(
                 track_name=board,
                 direction=args.direction,
                 duration_s=args.duration,
-                config_file=args.ref_config,
                 seed=args.seed,
                 randomize=args.randomize,
-                car_model=cfg.car_model if args.real_car_physics else None,
+                car_model=cfg.car_model,
                 rtsp_fidelity=args.rtsp_fidelity,
                 window_glare=args.window_glare,
             )
@@ -117,7 +109,7 @@ def main() -> None:
             print(json.dumps(res, ensure_ascii=False))
 
     if not results:
-        parser.error("Provide --local, --ref-sim, and/or --videos.")
+        parser.error("Provide --local, --boards, and/or --videos.")
 
     if args.out_json is not None:
         args.out_json.parent.mkdir(parents=True, exist_ok=True)

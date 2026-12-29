@@ -255,8 +255,8 @@ def test_controller_prioritizes_lane_recovery_over_opposing_heading() -> None:
     assert cmd.wheel > 65.0
 
 
-def test_rtsp_yuv420_horizontal_hairpin_border_preserved_on_pink_board() -> None:
-    """Regression test for Turn-2 hairpin stop: YUV420p chroma bleeding must not kill horizontal borders."""
+def test_single_rail_without_dashes_is_not_claimed_as_verified_center() -> None:
+    """The new independent detector must not present one rail as a measured centerline."""
     from src.simulation.backends import _simulate_rtsp_yuv420_and_glare
 
     cam = CameraConfig(horizon_ratio=0.50, focal_ratio=0.532)
@@ -281,7 +281,10 @@ def test_rtsp_yuv420_horizontal_hairpin_border_preserved_on_pink_board() -> None
     hairpin_rtsp = _simulate_rtsp_yuv420_and_glare(hairpin, glare=True)
 
     obs = tracker.detect(FramePacket(5 * 0.04, 5, hairpin_rtsp))
-    assert obs.state == TrackingState.TRACKING
-    assert len(obs.left_border_pixels) + len(obs.right_border_pixels) > 0
-    assert obs.lateral_error > 0.15
+    assert obs.state == TrackingState.HOLDING
+    assert not obs.center_pixels
+    for i in range(6, 6 + vis.max_hold_frames + 1):
+        obs = tracker.detect(FramePacket(i * 0.04, i, hairpin_rtsp))
+    assert obs.state == TrackingState.LOST
+    assert obs.confidence == 0.0
 

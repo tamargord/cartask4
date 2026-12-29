@@ -26,9 +26,9 @@ Executed automatically via `pytest`:
 Key test suites (75+ automated tests across `tests/`):
 
 - **APEX v2 Modular Pipeline (`tests/test_v2_pipeline.py`)**:
-  - Perspective ground-plane inverse projection and 8-band slope-propagated scanline centerline extraction.
+  - Connected-component dash selection, short perspective lookahead, paired-rail fallback and bounded HOLDING.
   - Surface polarity lock (`dark_on_light` vs `light_on_dark`) and contrast invariance.
-  - **RTSP `YUV420p` (`4:2:0`) Hairpin Border Regression**: verifies that thin horizontal dark borders on chromatic pink poster boards survive H.264 chroma subsampling and specular window glare.
+  - **Single-rail regression**: verifies that a visible lone rail under chroma subsampling is not falsely reported as a verified center, and HOLDING ends in LOST.
   - **Chromatic Off-Board Excursion Guard**: verifies CIE-LAB surface segmentation stops the vehicle (`TrackingState.LOST`, `speed = 0%`) when leaving a colored poster board onto neutral gray/beige floor tiles.
   - **Opposite-Side Clutter Rejection**: ensures single stray blobs near the poster edge cannot flip an active turn lock.
   - **Controller Recovery Priority & Speed Scheduling**: verifies `AdaptivePidController` prioritizes lane recovery over opposing far heading when displaced near an outer border, clamps wheel/speed strictly to `[0, 100]` (no reverse), and brakes smoothly before sharp curves.
@@ -43,24 +43,20 @@ Key test suites (75+ automated tests across `tests/`):
 
 ### Tier 2: Closed-Loop Dual FPV Simulation & Disturbance Benchmarks
 
-Both simulators obey a **strict blindfold contract**: the `DrivingPipeline` receives only raw BGR camera frames (`FramePacket`) and returns only normalized `DriveCommand(wheel, speed)` percentages. Ground-truth pose and track splines are restricted exclusively to benchmark scoring.
+Both locally implemented simulators obey a **strict blindfold contract**: the `DrivingPipeline` receives only raw BGR camera frames (`FramePacket`) and returns only normalized `DriveCommand(wheel, speed)` percentages. Ground-truth pose and track splines are restricted exclusively to benchmark scoring.
 
 1. **Built-in Lightweight Perspective FPV Simulator (`LocalSimBackend`)**:
    - Tests closed-loop driving on synthetic multi-curve tracks (`practice`, `compact`) in both clockwise and counter-clockwise directions:
      ```bash
      .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2.json --local practice compact --duration 60
      ```
-2. **Real-Board High-Fidelity Sim-to-Real Simulator (`ExternalBoardSimBackend`)**:
-   - Renders perspective FPV frames directly from overhead photographs of the physical `70 x 100 cm` pink and white poster-board tracks and `45 x 130 cm` long track.
-   - Emulates the physical car's calibrated byte-level steering asymmetry (`center=108`, `left_span=58` -> `R_min=14.3 cm`, `right_span=86` -> `R_min=9.6 cm`), empirical floor speed curve (`bytes 144..148`), `0.13s` actuation latency, **RTSP H.264 `YUV420p` 4:2:0 chroma subsampling** (`--rtsp-fidelity`), **window glare** (`--window-glare`), and **randomized spawn/noise/illumination disturbances** (`--randomize`):
+2. **Procedural board simulator (`BoardSimBackend`)**:
+   - Generates pink and white stadium courses, applies optional camera disturbances and a hypothetical actuator model, and stops on footprint departure.
+   - Run:
      ```bash
-     .venv/bin/python -m src.benchmark.sim_runner \
-       --config configs/apex_v2_real_car.json \
-       --ref-sim /tmp/Autonomous-RC \
-       --boards pink_70x100 white_70x100_a white_45x130 \
-       --real-car-physics --rtsp-fidelity --window-glare --duration 90
+     .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --boards pink_70x100 white_70x100 white_45x130 --duration 60 --rtsp-fidelity --window-glare
      ```
-   - **Acceptance Gate**: `0` off-track exits across 90-second multi-lap runs and across randomized seeds, `> 99%` tracking uptime, and `< 18 mm` mean cross-track error (CTE).
+   - Acceptance: at least one full lap in 60 seconds with no departure; report failures and uncertainty. This is a simulation target, not hardware certification.
 
 ---
 
@@ -84,12 +80,12 @@ Every physical run recorded via `SessionLogger` produces an unmodified `original
 
 ### Tier 4: Supervised Physical Hardware Acceptance Protocol
 
-Physical trials follow a strict three-stage safety progression (`src/hardware/drive_v2.py` or `python -m src.web --car`):
+Physical acceptance is pending on this branch; future trials must follow a strict three-stage safety progression (`src/hardware/drive_v2.py` or `python -m src.web --car`):
 
 1. **Stage A – Stationary Dry-Run Preflight (`--dry-run --preview`)**:
    - Connects to `rtsp://172.16.11.1/live/ch00_1` without sending UDP motor packets.
    - Operator verifies yellow centerline overlay, blue/green border dots, `dark_on_light` polarity lock, and expected `wheel`/`speed` HUD values on both straights and turns.
-2. **Stage B – Short Supervised Turn Check (`--seconds 10 --record output/real-v2`)**:
+2. **Stage B – Short Supervised Turn Check (`--experimental-trial --seconds 10 --speed-cap 48 --preview --record output/real-v2`)**:
    - Requires explicit `YES` operator confirmation with physical power switch accessible.
    - Verifies clean entry and exit through Turn 1 and the 180-degree hairpin, plus instant neutral stop (`byte 128`, 10-packet burst) on `Q`/`Esc` or timer completion.
 3. **Stage C – Full Autonomous 60s–90s Multi-Lap Race (`--seconds 90 --record output/real-v2`)**:

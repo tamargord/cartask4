@@ -2,16 +2,18 @@
 
 An end-to-end real-time autonomous driving framework for a Wi-Fi FPV miniature RC car, developed for **Assignment 4 (Ex4: The Amazing Race)** – Introduction to Software Engineering, Ariel University.
 
+> **Experimental independent branch:** the new lane detector and procedural board simulator have not been validated on the physical car. The previous physical-run evidence belongs to the prior branch. See [provenance and limitations](docs/PROVENANCE.md).
+
 ## Assignment Deliverables & Documentation Index
 
 | Ex4 To-Do Item | Deliverable Document / Module |
 |---|---|
 | **1. Problem Definition, Scope & KISS Setup** | This `README.md` |
 | **2. Software Requirements Specification (SRS)** | [docs/SRS.md](docs/SRS.md) |
-| **3 & 4. Technical Simulation Review & Optimal Sim-to-Real Simulator** | [docs/SIMULATION_REVIEW.md](docs/SIMULATION_REVIEW.md) & `src/simulation/backends.py` |
+| **3 & 4. Technical Simulation Review & Optimal Sim-to-Real Simulator** | [docs/SIMULATION_REVIEW.md](docs/SIMULATION_REVIEW.md) & `src/simulation/board.py` |
 | **5 & 6. Closed-Loop Control & Real-Time Yellow Lane / Wheel / Speed Overlay** | `src/pipeline.py`, `src/vision/lane_tracker.py`, `src/control/steering.py`, `src/vision/visualizer.py` |
 | **7. Training / Calibration Mechanism & Sim + Real-Video Benchmarks** | [docs/FINAL_RESULTS.md](docs/FINAL_RESULTS.md), `src/benchmark/tuner.py`, `src/benchmark/sim_runner.py` |
-| **8. Testing Strategy (75+ Automated Tests & 4-Tier Verification)** | [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) & `tests/` |
+| **8. Testing Strategy (80 Automated Tests & 4-Tier Verification)** | [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) & `tests/` |
 | **9. Synchronized Race Recording (`original.mp4`, `overlay.mp4`, `commands.csv`)** | `src/recording/session_logger.py` & `src/hardware/drive_v2.py` |
 | **11. Framework Results & Engineering Conclusions** | [docs/FINAL_RESULTS.md](docs/FINAL_RESULTS.md) & [docs/REQUIREMENTS_TRACEABILITY.md](docs/REQUIREMENTS_TRACEABILITY.md) |
 | **Smartphone Web Application (KISS)** | `src/web/__main__.py` (`python -m src.web`) & [android/APEX-RC.apk](android/APEX-RC.apk) |
@@ -20,20 +22,15 @@ An end-to-end real-time autonomous driving framework for a Wi-Fi FPV miniature R
 
 ## Quick Start (KISS – Physical Car, Video Overlay, Simulator & Phone App)
 
-### 1. Drive the Physical RC Car (APEX v2 – Validated Multi-Lap Config)
+### 1. Stationary RC camera preview (independent branch)
 
-Connect your computer to the RC car's Wi-Fi (`172.16.11.1`), place the car on the track straightaway (clockwise), and run:
+Connect to the RC car Wi-Fi only for a stationary preview. This mode never sends motor commands.
 
-- **Windows (1-click)**: Double-click **`Start APEX v2 Car.cmd`**
-- **macOS / Windows Terminal**:
-  ```bash
-  # Optional safe stationary camera check first (sends ZERO motor commands):
-  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --dry-run --preview
+```bash
+.venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --dry-run --preview
+```
 
-  # Full 90-second autonomous recorded race (saves original.mp4, overlay.mp4, commands.csv):
-  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 90 --preview --record output/real-v2
-  ```
-  Type `YES` to confirm the track is clear. Press **`Q`** or **`Esc`** at any time for an immediate 10-packet neutral emergency stop (`byte 128`).
+Do not use the replacement detector for a full race until raw-video and supervised hardware acceptance are complete. The prior working branch is unchanged. A short experimental trial requires explicit opt-in, a visible preview, speed cap and accessible physical stop.
 
 ### 2. Run Real-Time Overlay & CSV Generation on Any Recorded FPV Video
 
@@ -49,11 +46,11 @@ Marks the detected centerline in **yellow** and displays live `wheel` (`50%` = s
 # Built-in lightweight OpenCV perspective FPV simulator:
 .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2.json --local practice compact --duration 60 --record output/sim-local
 
-# High-fidelity poster-board simulator with physical byte physics, RTSP YUV420p chroma & window glare:
-.venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --ref-sim /path/to/Autonomous-RC --boards pink_70x100 white_70x100_a white_45x130 --real-car-physics --rtsp-fidelity --window-glare --duration 90
+# Procedural poster-board simulator, no outside checkout required:
+.venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --boards pink_70x100 white_70x100 white_45x130 --rtsp-fidelity --window-glare --duration 60
 
-# Automated coordinate + random search parameter tuner:
-.venv/bin/python -m src.benchmark.tuner --base configs/apex_v2.json --ref-sim /path/to/Autonomous-RC --out configs/apex_v2_tuned.json
+# Parameter search on our procedural tracks; output is simulation-only:
+.venv/bin/python -m src.benchmark.tuner --base configs/apex_v2_real_car.json --out output/tuned_simulation.json
 ```
 
 ---
@@ -249,11 +246,7 @@ https://github.com/naomital/my-car-control
 
 ## Validation Status & Measured Results
 
-The framework has been validated end-to-end in automated unit tests, closed-loop simulations, offline FPV video benchmarks, and live autonomous physical car races (see [docs/FINAL_RESULTS.md](docs/FINAL_RESULTS.md)):
-
-- **Physical RC Car (`70 x 100 cm` pink track with 180° hairpins & inner S/C-bend)**: Completed **90.04 seconds of continuous autonomous multi-lap driving** (`2,133` frames at `23.7 FPS`, **`99.6%` real-time tracking**, `9` holding frames, **`0` lost frames**), finishing full laps well under 60 seconds without leaving the lane or human intervention.
-- **High-Fidelity Closed-Loop Simulation (90s endurance + 9 randomized disturbance seeds)**: **`0` off-track exits** across `pink_70x100` (`4.37` laps, `13.4 mm` mean CTE, `100.0%` tracking), `white_70x100_a` (`4.21` laps, `15.7 mm` mean CTE, `99.8%` tracking), `white_45x130` (`5.90` laps, `10.9 mm` mean CTE, `100.0%` tracking), and built-in `practice`/`compact` tracks.
-- **Automated Test Suite**: All unit, safety-latch, protocol, and web-dashboard tests pass (`.venv/bin/python -m pytest -q`).
+See [current benchmark results](docs/FINAL_RESULTS.md). Prior physical recordings and external-simulator metrics are historical results of a different implementation, not acceptance evidence for this branch. The procedural model does not prove physical lap times.
 
 ## Authors
 

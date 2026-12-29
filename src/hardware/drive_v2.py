@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=90.0, help="Max drive duration (0..600)")
     parser.add_argument("--speed-cap", type=float, default=100.0, help="Upper cap on speed %% (0..100)")
     parser.add_argument("--dry-run", action="store_true", help="Camera/overlay only, never send UDP commands")
+    parser.add_argument("--experimental-trial", action="store_true", help="Explicit opt-in to an unvalidated short trial")
     parser.add_argument("--preview", action="store_true", help="Show live preview window")
     parser.add_argument("--record", type=Path, default=None, help="Directory to save original.mp4, overlay.mp4, commands.csv")
     args = parser.parse_args()
@@ -38,7 +39,12 @@ def main() -> None:
     if not (0.0 < args.seconds <= 600.0):
         parser.error("--seconds must be in (0, 600].")
 
+    cfg = ApexConfig.from_json(args.config)
     if not args.dry_run:
+        if not args.experimental_trial or args.seconds > 10 or not args.preview:
+            parser.error("Independent detector is unvalidated on hardware; use --dry-run, or an explicit supervised --experimental-trial --seconds <=10 --preview")
+        if cfg.car_model.max_throttle_byte > 148 or args.speed_cap > 48:
+            parser.error("Experimental trial requires max throttle byte <=148 and --speed-cap <=48")
         answer = input(
             f"Physical car mode using {args.config} for up to {args.seconds:.1f}s.\n"
             "Confirm track is clear and power switch is within reach. Type YES to start: "
@@ -47,7 +53,6 @@ def main() -> None:
             print("Cancelled. No motor commands sent.")
             return
 
-    cfg = ApexConfig.from_json(args.config)
     backend = PhysicalCarBackend(cfg.car_model, cfg.safety, dry_run=args.dry_run)
     pipe = DrivingPipeline(cfg)
     deadline: float | None = None

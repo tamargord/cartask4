@@ -11,10 +11,10 @@ from typing import Any
 
 from src.core import ApexConfig
 from src.pipeline import DrivingPipeline
-from src.simulation.backends import ExternalBoardSimBackend
+from src.simulation.board import BoardSimBackend
 
 
-DEFAULT_BOARDS = ["pink_70x100", "white_70x100_a", "white_70x100_b", "white_45x130"]
+DEFAULT_BOARDS = ["pink_70x100", "white_70x100", "white_45x130"]
 
 
 def _score_report(rep: dict[str, Any], tracking_pct: float) -> float:
@@ -25,7 +25,7 @@ def _score_report(rep: dict[str, Any], tracking_pct: float) -> float:
     wheel_s = float(rep.get("wheel_over_line_s", 0.0))
     cte_mm = float(rep.get("mean_cte_mm", 100.0))
     cuts = int(rep.get("shortcut_events", 0))
-    score = 220.0 * progress + 50.0 * laps
+    score = 220.0 * progress + 50.0 * laps - (10000.0 if exits else 0.0)
     if exits == 0 and cuts == 0 and rep.get("failure_reason") is None and progress >= 0.5:
         score += 180.0
     score -= 110.0 * exits + 30.0 * exit_s + 14.0 * wheel_s + 180.0 * cuts
@@ -38,24 +38,21 @@ def _score_report(rep: dict[str, Any], tracking_pct: float) -> float:
 
 def evaluate(
     cfg: ApexConfig,
-    ref_sim: Path,
     boards: list[str],
     *,
     duration_s: float = 20.0,
     direction: str = "cw",
-    ref_config: str = "config.live_v6.yaml",
     randomize: bool = False,
     seed: int = 0,
 ) -> tuple[float, list[dict[str, Any]]]:
     total = 0.0
     rows: list[dict[str, Any]] = []
     for board in boards:
-        backend = ExternalBoardSimBackend(
-            ref_sim,
+        backend = BoardSimBackend(
             track_name=board,
             direction=direction,
             duration_s=duration_s,
-            config_file=ref_config,
+            car_model=cfg.car_model,
             seed=seed,
             randomize=randomize,
         )
@@ -99,7 +96,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, default=Path("configs/apex_v2.json"))
     parser.add_argument("--out", type=Path, default=Path("configs/apex_v2_tuned.json"))
-    parser.add_argument("--ref-sim", type=Path, required=True)
     parser.add_argument("--boards", nargs="*", default=DEFAULT_BOARDS)
     parser.add_argument("--direction", choices=("cw", "ccw"), default="cw")
     parser.add_argument("--duration", type=float, default=22.0)
@@ -109,20 +105,18 @@ def main() -> None:
 
     rng = random.Random(args.seed)
     best_cfg = ApexConfig.from_json(args.base)
-    best_score, best_rows = evaluate(best_cfg, args.ref_sim, args.boards, duration_s=args.duration, direction=args.direction)
+    best_score, best_rows = evaluate(best_cfg, args.boards, duration_s=args.duration, direction=args.direction)
     print(f"BASE score={best_score:.1f}  " + " | ".join(
         f"{r['track']}:{r['progress_laps']:.2f}L/e{r['off_track_events']}" for r in best_rows
     ), flush=True)
 
     # Coordinate search space: (param, step, lo, hi)
     grid = [
-        ("lookahead_z", 0.4, 2.2, 4.8),
         ("kp", 12.0, 40.0, 110.0),
         ("preview_gain", 16.0, 15.0, 95.0),
         ("kd", 2.0, 0.0, 10.0),
         ("left_steer_gain", 0.2, 1.0, 2.0),
         ("delay_comp", 0.25, 0.0, 1.3),
-        ("max_edge_bias", 0.08, 0.0, 0.40),
         ("min_speed", 4.0, 26.0, 42.0),
         ("max_speed", 6.0, 48.0, 72.0),
         ("preview_speed_weight", 0.25, 0.3, 1.6),
@@ -134,7 +128,7 @@ def main() -> None:
             if abs(cand_val - cur) < 1e-6:
                 continue
             cand_cfg = _apply(best_cfg, {key: cand_val})
-            sc, rows = evaluate(cand_cfg, args.ref_sim, args.boards, duration_s=args.duration, direction=args.direction)
+            sc, rows = evaluate(cand_cfg, args.boards, duration_s=args.duration, direction=args.direction)
             if sc > best_score + 0.5:
                 best_score, best_cfg, best_rows = sc, cand_cfg, rows
                 cur = cand_val
@@ -150,7 +144,7 @@ def main() -> None:
             cur = _get(best_cfg, key)
             updates[key] = max(lo, min(hi, cur + rng.uniform(-1.1, 1.1) * step))
         cand_cfg = _apply(best_cfg, updates)
-        sc, rows = evaluate(cand_cfg, args.ref_sim, args.boards, duration_s=args.duration, direction=args.direction)
+        sc, rows = evaluate(cand_cfg, args.boards, duration_s=args.duration, direction=args.direction)
         if sc > best_score + 0.5:
             best_score, best_cfg, best_rows = sc, cand_cfg, rows
             desc = ", ".join(f"{k}={v:.2f}" for k, v in updates.items())
@@ -159,7 +153,7 @@ def main() -> None:
             ), flush=True)
 
     # Full 60s verification
-    v_score, v_rows = evaluate(best_cfg, args.ref_sim, args.boards, duration_s=60.0, direction=args.direction)
+    v_score, v_rows = evaluate(best_cfg, args.boards, duration_s=60.0, direction=args.direction)
     print(f"\nVERIFY 60s score={v_score:.1f}")
     for r in v_rows:
         print(json.dumps(r))
