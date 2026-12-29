@@ -378,7 +378,12 @@ class ContrastLaneTracker:
 
         aim_i = far_i if note == "single_border_offset" else near_i
         raw_err = float(np.clip(x[aim_i] / 0.075, -1.0, 1.0))
-        untrusted_jump = note != "image_dash_chain" or len(best) < 3
+        extreme_flip = (
+            self.previous is not None
+            and raw_err * self.previous.lateral_error < -0.15
+            and abs(raw_err - self.previous.lateral_error) > 1.25
+        )
+        untrusted_jump = note != "image_dash_chain" or len(best) < 3 or extreme_flip
         if (
             untrusted_jump
             and self.previous is not None
