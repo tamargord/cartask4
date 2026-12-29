@@ -3,6 +3,10 @@
 **Introduction to Software Engineering · Ariel University · Exercise 4**
 Avigail Keinan and Tamar
 
+**[? Watch the full APEX track run (1:03, MP4)](https://github.com/tamargord/cartask4/raw/refs/heads/main/apex-demo.mp4)**
+
+[![APEX driving around the pink track](apex-preview.gif)](https://github.com/tamargord/cartask4/raw/refs/heads/main/apex-demo.mp4)
+
 APEX drives a miniature Wi-Fi RC car using the front camera. The goal is to complete at least one autonomous lap in under 60 seconds inside the lane, then maximize legal laps in a minute. The controller receives images and timestamps. It cannot see the simulator's position or lap counter.
 
 **Submission profile** — [APEX v2 Precision](configs/apex_v2_precision.json). The same perception, steering and safety code runs on the physical car, recorded frames and the pink board simulator. The operator starts or stops a session. Steering and throttle are automatic. Reverse driving and automatic physical lap counting are outside the scope.
