@@ -404,7 +404,7 @@ class ContrastLaneTracker:
         mid_hdg = float(np.clip((x[far_i] - x[near_i]) / max(0.09, dz_span), -1.0, 1.0))
         # Left turns have a wider physical turning radius (R_min ~ 14.3 cm); when far dashes curve left
         # and the car is entering on the outside (err > 0), blend far-chain heading early to turn in cleanly.
-        if far_chain_hdg < -0.25:
+        if far_chain_hdg < -0.25 and mid_hdg < 0.05:
             w_far = 0.72 if err > 0.02 else 0.15
             heading = min(mid_hdg, (1.0 - w_far) * mid_hdg + w_far * far_chain_hdg)
         else:
