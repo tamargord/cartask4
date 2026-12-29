@@ -163,13 +163,17 @@ when the RC car is available.
 - The simulation supports repeatable experiments.
 - Similarity to real FPV footage is documented.
 
-## 10. Current Status
+## 10. Final Implementation & Sim-to-Real Validation Status
 
-Technical review completed using published
-documentation.
+Both simulation tiers have been implemented and empirically validated in `src/simulation/backends.py` and `src/benchmark/sim_runner.py`:
 
-Custom simulator implementation and empirical
-validation are pending.
+1. **Built-in Lightweight FPV Simulator (`LocalSimBackend` / `simulator.py`)**:
+   - Zero-external-dependency OpenCV perspective pinhole camera + kinematic bicycle model supporting `practice` and `compact` closed-loop tracks, live web/smartphone streaming (`python -m src.web`), and deterministic CI checks.
+2. **Real-Board High-Fidelity Sim-to-Real Simulator (`ExternalBoardSimBackend`)**:
+   - Projects perspective FPV camera views directly from overhead photographs of the physical `70 x 100 cm` pink and white poster-board tracks (`pink_70x100`, `white_70x100_a`, `white_70x100_b`) and `45 x 130 cm` long white track (`white_45x130`).
+   - Incorporates empirically calibrated hardware physics (`--real-car-physics`: steering center byte `108`, asymmetric left/right spans `58 / 86` yielding `R_min = 14.3 cm / 9.6 cm`, empirical floor throttle curve `bytes 144..148`, and `0.13 s` actuation latency), **RTSP H.264 `YUV420p` (`4:2:0`) chroma subsampling** (`--rtsp-fidelity`), **specular window glare** (`--window-glare`), and **randomized spawn/lighting/noise disturbances** (`--randomize`).
 
-No simulation performance results are claimed
-at this stage.
+### Measured Validation Summary
+
+- **Closed-Loop Simulation (90s endurance with byte physics + `YUV420p` + glare)**: `0` off-track exits across `pink_70x100` (`4.37` laps, `13.4 mm` mean CTE, `100.0%` tracking), `white_70x100_a` (`4.21` laps, `15.7 mm` mean CTE, `99.8%` tracking), `white_45x130` (`5.90` laps, `0.00 s` wheel-over-line, `10.9 mm` mean CTE, `100.0%` tracking), and `9/9` randomized seeds (`0` exits).
+- **Sim-to-Real Physical Transfer**: Deploying the simulator-verified `configs/apex_v2_real_car.json` configuration directly onto the physical Wi-Fi RC car achieved **90.04 seconds of continuous autonomous multi-lap driving (`2,133` frames at `23.7 FPS`, `99.6%` tracking, `0` lost frames)** on the physical `70 x 100 cm` pink track. Full benchmark tables are documented in [FINAL_RESULTS.md](FINAL_RESULTS.md).

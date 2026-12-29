@@ -5,8 +5,8 @@
 **Course:** Introduction to Software Engineering  
 **Institution:** Ariel University  
 **Assignment:** 4  
-**Version:** 1.0  
-**Status:** Initial specification
+**Version:** 2.0  
+**Status:** Verified on Simulation and Physical RC Car (APEX v2)
 
 ---
 
@@ -365,8 +365,8 @@ shall be maintained in separate project documents.
 **Course:** Introduction to Software Engineering  
 **Institution:** Ariel University  
 **Assignment:** 4  
-**Version:** 1.0  
-**Status:** Initial specification
+**Version:** 2.0  
+**Status:** Verified on Simulation and Physical RC Car (APEX v2)
 
 ---
 

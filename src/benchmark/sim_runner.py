@@ -15,15 +15,16 @@ from typing import Any
 from src.core import ApexConfig
 from src.pipeline import DrivingPipeline
 from src.recording.session_logger import SessionLogger
-from src.simulation.backends import ExternalBoardSimBackend, LocalSimBackend
+from src.simulation.backends import ExternalBoardSimBackend, LocalSimBackend, VideoFileBackend
 
 
 def run_one(
     cfg: ApexConfig,
-    backend: LocalSimBackend | ExternalBoardSimBackend,
+    backend: LocalSimBackend | ExternalBoardSimBackend | VideoFileBackend,
     *,
     speed_cap: float = 100.0,
     record_dir: Path | None = None,
+    source_label: str | None = None,
 ) -> dict[str, Any]:
     pipeline = DrivingPipeline(cfg)
     with backend:
@@ -33,7 +34,11 @@ def run_one(
                 metrics = pipeline.run(backend, logger=logger, speed_cap=speed_cap)
         else:
             metrics = pipeline.run(backend, speed_cap=speed_cap)
-        rep = backend.report()
+        rep = backend.report() if hasattr(backend, "report") else {
+            "source": "recorded_video",
+            "video": source_label or "",
+            "fps_source": round(meta.fps, 2),
+        }
     rep.update({
         "frames": metrics.total_frames,
         "tracking_pct": round(metrics.tracking_pct, 1),
@@ -67,12 +72,21 @@ def main() -> None:
     parser.add_argument("--window-glare", action="store_true", help="Simulate specular window glare on board")
     parser.add_argument("--randomize", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--videos", nargs="*", type=Path, default=None, help="Recorded FPV .mp4 files to benchmark/annotate")
     parser.add_argument("--record", type=Path, default=None, help="Optional output folder for video/CSV")
     parser.add_argument("--out-json", type=Path, default=None)
     args = parser.parse_args()
 
     cfg = ApexConfig.from_json(args.config)
     results: list[dict[str, Any]] = []
+
+    if args.videos:
+        for vid_path in args.videos:
+            v_backend = VideoFileBackend(vid_path, fallback_fps=cfg.camera.fps)
+            rec = (args.record / f"video_{vid_path.stem}") if args.record else None
+            res = run_one(cfg, v_backend, speed_cap=args.speed_cap, record_dir=rec, source_label=str(vid_path))
+            results.append(res)
+            print(json.dumps(res, ensure_ascii=False))
 
     if args.local is not None:
         tracks = args.local or ["practice", "compact"]
@@ -103,7 +117,7 @@ def main() -> None:
             print(json.dumps(res, ensure_ascii=False))
 
     if not results:
-        parser.error("Provide --local and/or --ref-sim.")
+        parser.error("Provide --local, --ref-sim, and/or --videos.")
 
     if args.out_json is not None:
         args.out_json.parent.mkdir(parents=True, exist_ok=True)
