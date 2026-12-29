@@ -332,3 +332,23 @@ def test_sbend_left_anticipation_and_throttle_debounce_prevent_surge() -> None:
     assert cmd_straight.speed > 78.0
 
 
+def test_sigma_delta_throttle_delivers_exact_fractional_duty_cycle() -> None:
+    """Fractional throttle demand maps smoothly between integer UDP bytes and resets on stop."""
+    from src.hardware.rc_backend import _SigmaDeltaThrottle
+
+    car = CarModelConfig(min_throttle_byte=145, max_throttle_byte=148, stop_byte=128)
+    mod = _SigmaDeltaThrottle(car)
+    # 50% of [145, 148] = 146.50 -> alternates 146 and 147 equally.
+    samples = [mod.next_byte(50.0) for _ in range(20)]
+    assert samples.count(146) == 10
+    assert samples.count(147) == 10
+
+    # Stop immediately returns stop_byte and clears accumulator.
+    assert mod.next_byte(0.0) == 128
+    # 42% of [145, 148] = 146.26 -> ~26% byte 147, ~74% byte 146.
+    hairpin = [mod.next_byte(42.0) for _ in range(100)]
+    assert 24 <= hairpin.count(147) <= 28
+    assert 72 <= hairpin.count(146) <= 76
+
+
+
