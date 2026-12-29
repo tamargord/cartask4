@@ -253,3 +253,35 @@ def test_controller_prioritizes_lane_recovery_over_opposing_heading() -> None:
     )
     cmd = ctl.compute(obs, 0.0)
     assert cmd.wheel > 65.0
+
+
+def test_rtsp_yuv420_horizontal_hairpin_border_preserved_on_pink_board() -> None:
+    """Regression test for Turn-2 hairpin stop: YUV420p chroma bleeding must not kill horizontal borders."""
+    from src.simulation.backends import _simulate_rtsp_yuv420_and_glare
+
+    cam = CameraConfig(horizon_ratio=0.50, focal_ratio=0.532)
+    vis = VisionConfig(polarity_mode="dark_on_light", single_border_fallback=True)
+    tracker = ContrastLaneTracker(vis, cam)
+
+    pink_bg = (145, 92, 208)
+    ink = (22, 18, 22)
+    for i in range(5):
+        lead = _simulate_rtsp_yuv420_and_glare(
+            _synthetic_road(pink_bg, ink, dash_shift_px=40.0, curve_px=95.0, borders=True),
+            glare=True,
+        )
+        tracker.detect(FramePacket(i * 0.04, i, lead))
+
+    # Inside a 180-deg right hairpin, dashes temporarily exit the FOV and only a thin
+    # horizontal/diagonal black outer border remains across the pink board.
+    hairpin = np.full((360, 640, 3), pink_bg, dtype=np.uint8)
+    hairpin[:175, :] = (130, 130, 130)
+    border_pts = np.array([[70, 330], [210, 275], [390, 245], [560, 236]], dtype=np.int32)
+    cv2.polylines(hairpin, [border_pts], False, ink, 4, cv2.LINE_AA)
+    hairpin_rtsp = _simulate_rtsp_yuv420_and_glare(hairpin, glare=True)
+
+    obs = tracker.detect(FramePacket(5 * 0.04, 5, hairpin_rtsp))
+    assert obs.state == TrackingState.TRACKING
+    assert len(obs.left_border_pixels) + len(obs.right_border_pixels) > 0
+    assert obs.lateral_error > 0.15
+

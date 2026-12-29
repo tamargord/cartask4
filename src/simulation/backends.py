@@ -11,8 +11,27 @@ import types
 from typing import Any
 
 import cv2
+import numpy as np
 
-from src.core import CarBackend, DriveCommand, FramePacket, VideoMeta
+from src.core import CarBackend, CarModelConfig, DriveCommand, FramePacket, VideoMeta
+
+
+def _simulate_rtsp_yuv420_and_glare(frame: np.ndarray, *, glare: bool = False) -> np.ndarray:
+    """Emulate real RTSP H.264 YUV420p (4:2:0) chroma subsampling and optional window glare."""
+    h, w = frame.shape[:2]
+    out = frame
+    if glare:
+        # Soft vertical window reflection band across upper-center road surface.
+        xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+        ys = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+        band = np.exp(-0.5 * ((xs - 0.12) / 0.22) ** 2) * np.exp(-0.5 * ((ys - 0.58) / 0.18) ** 2)
+        boost = (band * 38.0).astype(np.float32)[:, :, None]
+        out = np.clip(out.astype(np.float32) + boost, 0, 255).astype(np.uint8)
+    ycrcb = cv2.cvtColor(out, cv2.COLOR_BGR2YCrCb)
+    y_ch, cr, cb = cv2.split(ycrcb)
+    cr_sub = cv2.resize(cv2.resize(cr, (max(1, w // 2), max(1, h // 2)), interpolation=cv2.INTER_AREA), (w, h), interpolation=cv2.INTER_LINEAR)
+    cb_sub = cv2.resize(cv2.resize(cb, (max(1, w // 2), max(1, h // 2)), interpolation=cv2.INTER_AREA), (w, h), interpolation=cv2.INTER_LINEAR)
+    return cv2.cvtColor(cv2.merge([y_ch, cr_sub, cb_sub]), cv2.COLOR_YCrCb2BGR)
 
 
 class VideoFileBackend(CarBackend):
@@ -302,9 +321,12 @@ class ExternalBoardSimBackend(CarBackend):
         track_name: str = "pink_70x100",
         direction: str = "cw",
         duration_s: float = 60.0,
-        config_file: str = "config.live_v6.yaml",
+        config_file: str = "config.live_v8.yaml",
         seed: int = 0,
         randomize: bool = False,
+        car_model: CarModelConfig | None = None,
+        rtsp_fidelity: bool = False,
+        window_glare: bool = False,
     ) -> None:
         self._repo = Path(ref_repo_path).resolve()
         if not (self._repo / "src" / "autonomous_rc").is_dir():
@@ -315,6 +337,9 @@ class ExternalBoardSimBackend(CarBackend):
         self._config_file = config_file
         self._seed = int(seed)
         self._randomize = bool(randomize)
+        self._car_model = car_model
+        self._rtsp_fidelity = bool(rtsp_fidelity)
+        self._window_glare = bool(window_glare)
         self._backend: Any = None
         self._cmd_cls: Any = None
         self._max_frames = 0
@@ -342,6 +367,36 @@ class ExternalBoardSimBackend(CarBackend):
             duration_s=self._duration_s,
             tracks_manifest=str(self._repo / "sim_tracks.yaml"),
         )
+        if self._car_model is not None:
+            cm = self._car_model
+            steer_cfg = replace(
+                app_cfg.steering,
+                center_byte=cm.steer_center_byte,
+                min_byte=max(0, cm.steer_center_byte - cm.steer_left_span),
+                max_byte=min(255, cm.steer_center_byte + cm.steer_right_span),
+                left_max_offset=cm.steer_left_span,
+                right_max_offset=cm.steer_right_span,
+            )
+            throt_cfg = replace(
+                app_cfg.throttle,
+                stop_byte=cm.stop_byte,
+                min_effective_byte=cm.min_throttle_byte,
+                max_effective_byte=cm.max_throttle_byte,
+                speed_curve=(
+                    (138.0, 0.0),
+                    (143.0, 0.0),
+                    (144.0, 0.14),
+                    (145.0, 0.265),
+                    (146.0, 0.315),
+                    (147.0, 0.385),
+                    (148.0, 0.455),
+                    (149.0, 0.530),
+                    (155.0, 0.650),
+                    (175.0, 0.850),
+                ),
+            )
+            sim_cfg = replace(sim_cfg, steer_center_error_pct=0.0)
+            app_cfg = replace(app_cfg, steering=steer_cfg, throttle=throt_cfg, simulation=sim_cfg)
         # Resolve relative track image paths against the reference checkout.
         import yaml
         manifest_data = yaml.safe_load((self._repo / "sim_tracks.yaml").read_text(encoding="utf-8"))
@@ -385,7 +440,10 @@ class ExternalBoardSimBackend(CarBackend):
             self._ended = True
             return None
         self._frame_idx += 1
-        return FramePacket(timestamp=ext_pkt.timestamp, frame_idx=ext_pkt.frame_idx, image=ext_pkt.image)
+        img = ext_pkt.image
+        if self._rtsp_fidelity or self._window_glare:
+            img = _simulate_rtsp_yuv420_and_glare(img, glare=self._window_glare)
+        return FramePacket(timestamp=ext_pkt.timestamp, frame_idx=ext_pkt.frame_idx, image=img)
 
     def send_command(self, command: DriveCommand) -> None:
         if self._backend is None:

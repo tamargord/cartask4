@@ -298,15 +298,24 @@ class ContrastLaneTracker:
             cv2.addWeighted(ch, 1.0, gray_raw, -float(road) / luma, 0.0, dtype=cv2.CV_32F)
             for ch, road in zip((blue, green, red), self._road_bgr)
         ]
-        spread = cv2.subtract(
+        spread_mult = cv2.subtract(
             cv2.max(cv2.max(tinted[0], tinted[1]), tinted[2]),
             cv2.min(cv2.min(tinted[0], tinted[1]), tinted[2]),
         )
-        off_hue = cv2.bitwise_and(
-            cv2.compare(spread, limit, cv2.CMP_GT),
-            cv2.compare(neutral, limit, cv2.CMP_GT),
+        # On real RTSP H.264 YUV420p (4:2:0) streams, thin horizontal black lines over a
+        # colored poster board inherit the board's additive Cb/Cr chroma rather than scaling
+        # chroma down proportionally with luma. Accept either multiplicative or additive match.
+        g_f = gray_raw.astype(np.float32)
+        yuv_res = [
+            (ch.astype(np.float32) - g_f) - float(road - luma)
+            for ch, road in zip((blue, green, red), self._road_bgr)
+        ]
+        spread_yuv = np.maximum(np.maximum(yuv_res[0], yuv_res[1]), yuv_res[2]) - np.minimum(
+            np.minimum(yuv_res[0], yuv_res[1]), yuv_res[2]
         )
-        return off_hue > 0
+        spread = np.minimum(spread_mult, spread_yuv)
+        dark_ink = gray_raw < min(78.0, 0.68 * luma)
+        return (spread > limit) & (neutral > limit) & (~dark_ink)
 
     @staticmethod
     def _off_hue_labels(off_hue: np.ndarray | None, labels: np.ndarray, areas: np.ndarray) -> np.ndarray:
@@ -328,7 +337,7 @@ class ContrastLaneTracker:
         inside the board, and erosion trims the board's outer cut edge so the step-edge
         against the floor never spawns false dashes or borders.
         """
-        if not self._cfg.road_color_gate or self._road_bgr is None or self._road_confirm_frames < 5:
+        if not self._cfg.road_color_gate or self._road_bgr is None or self._road_confirm_frames < 2:
             return None, False
 
         ref_patch = np.array([[np.clip(np.rint(self._road_bgr), 0, 255).astype(np.uint8)]], dtype=np.uint8)
@@ -342,7 +351,7 @@ class ContrastLaneTracker:
             return None, False
 
         lab = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-        dl = (lab[:, :, 0] - ref_lab[0]) * 0.45
+        dl = (lab[:, :, 0] - ref_lab[0]) * 0.35
         da = (lab[:, :, 1] - ref_lab[1]) * 1.35
         db = (lab[:, :, 2] - ref_lab[2]) * 1.35
         dist = np.sqrt(dl * dl + da * da + db * db)
@@ -352,14 +361,10 @@ class ContrastLaneTracker:
         closed = cv2.morphologyEx(raw_road, cv2.MORPH_CLOSE, _ROAD_CLOSE_KERNEL)
         on_trap = cv2.bitwise_and(closed, trap_mask)
         visible_px = cv2.countNonZero(on_trap)
-        roi_h = roi_bgr.shape[0]
-        fg_half = roi_h // 2
-        fg_active = float(np.count_nonzero(trap_mask[fg_half:]))
-        fg_visible = cv2.countNonZero(on_trap[fg_half:])
-        if (active_total > 0.0 and (visible_px / active_total) < 0.20) or (
-            fg_active > 0.0 and (fg_visible / fg_active) < 0.15
-        ):
-            # Car foreground left the chromatic poster board onto the room floor -> stop safely!
+        if active_total > 0.0 and (visible_px / active_total) < 0.04:
+            # Car genuinely left the chromatic poster board onto the room floor -> stop safely!
+            # (Perimeter hairpins near the paper edge retain ~12-20% board pixels in the ROI;
+            # board_mask below still masks out 100% of floor grout lines outside the board.)
             return None, True
 
         # Preserve outer borders drawn right near the board's cut perimeter while excluding floor tiles.
@@ -390,6 +395,15 @@ class ContrastLaneTracker:
         if len(px) < 40:
             return
         med = np.median(px, axis=0).astype(np.float64)
+        if self._road_bgr is not None and self._road_confirm_frames >= 3:
+            old_p = np.array([[np.clip(np.rint(self._road_bgr), 0, 255).astype(np.uint8)]], dtype=np.uint8)
+            new_p = np.array([[np.clip(np.rint(med), 0, 255).astype(np.uint8)]], dtype=np.uint8)
+            old_lab = cv2.cvtColor(old_p, cv2.COLOR_BGR2LAB)[0, 0].astype(np.float32)
+            new_lab = cv2.cvtColor(new_p, cv2.COLOR_BGR2LAB)[0, 0].astype(np.float32)
+            old_c = math.hypot(float(old_lab[1] - 128.0), float(old_lab[2] - 128.0))
+            new_c = math.hypot(float(new_lab[1] - 128.0), float(new_lab[2] - 128.0))
+            if old_c >= 18.0 and new_c < 11.0:
+                return
         self._road_bgr = med if self._road_bgr is None else 0.15 * med + 0.85 * self._road_bgr
         if tracked:
             self._road_confirm_frames = min(100, self._road_confirm_frames + 1)
@@ -411,11 +425,20 @@ class ContrastLaneTracker:
         k_blur = max(3, int(cfg.blur_kernel) | 1)
         work_gray = cv2.GaussianBlur(work_gray, (k_blur, k_blur), 0)
 
+        filter_borders = polarity == SurfacePolarity.DARK_ON_LIGHT
+        eff_thresh = int(cfg.contrast_threshold)
+        if filter_borders and self._road_bgr is not None:
+            # When the camera faces a bright window, auto-exposure darkens the board surface
+            # (e.g. road luma drops from ~125 down to ~65), scaling local marking contrast
+            # down proportionally. Adapt threshold down only during under-exposed backlight.
+            road_luma = float(self._road_bgr @ _LUMA_BGR)
+            if road_luma < 110.0:
+                eff_thresh = min(eff_thresh, max(13, int(round(eff_thresh * (road_luma / 110.0)))))
+
         enhanced = self._open_gaps(cv2.morphologyEx(work_gray, cv2.MORPH_BLACKHAT, self._morph_kernel))
-        _, binary = cv2.threshold(enhanced, int(cfg.contrast_threshold), 255, cv2.THRESH_BINARY)
+        _, binary = cv2.threshold(enhanced, eff_thresh, 255, cv2.THRESH_BINARY)
 
         active_mask = trap_mask if road_interior is None else cv2.bitwise_and(trap_mask, road_interior)
-        filter_borders = polarity == SurfacePolarity.DARK_ON_LIGHT
 
         self._dash_centroids = np.empty((0, 2), dtype=np.float64)
         self._dash_ids = np.empty(0, dtype=np.int64)
@@ -424,7 +447,7 @@ class ContrastLaneTracker:
 
         if filter_borders:
             tall = self._open_gaps(cv2.morphologyEx(work_gray, cv2.MORPH_BLACKHAT, self._border_kernel))
-            _, strokes = cv2.threshold(cv2.max(enhanced, tall), int(cfg.contrast_threshold), 255, cv2.THRESH_BINARY)
+            _, strokes = cv2.threshold(cv2.max(enhanced, tall), eff_thresh, 255, cv2.THRESH_BINARY)
             strokes = cv2.bitwise_and(strokes, active_mask)
             num_s, labels_s, stats_s, centroids_s = cv2.connectedComponentsWithStats(strokes, connectivity=8)
             long_enough = (stats_s[:, cv2.CC_STAT_WIDTH] > cfg.border_min_width_ratio * roi_w) | (
@@ -503,19 +526,39 @@ class ContrastLaneTracker:
             return []
         xs, ys = points.reshape(-1, 2).T
         lbl = rail_labels[ys, xs]
-        lowest = np.full((int(lbl.max()) + 1, rail_labels.shape[1]), -1, dtype=np.int64)
+        max_lbl = int(lbl.max())
+        roi_h, roi_w = rail_labels.shape[:2]
+        lowest = np.full((max_lbl + 1, roi_w), -1, dtype=np.int64)
         lowest[lbl, xs] = ys
         rails: list[np.ndarray] = []
-        min_depth = self._cam.focal_ratio * rail_labels.shape[1] / _MAX_BORDER_Z
-        horizon = self._horizon_row(rail_labels.shape[0])
-        for low in lowest[np.any(lowest >= 0, axis=1)]:
-            us = np.flatnonzero(low >= 0)[::4]
-            if float(low.max()) - horizon < min_depth:
+        min_depth = self._cam.focal_ratio * roi_w / _MAX_BORDER_Z
+        horizon = self._horizon_row(roi_h)
+        for lid in range(1, max_lbl + 1):
+            low = lowest[lid]
+            cols = np.flatnonzero(low >= 0)
+            if len(cols) == 0:
                 continue
-            if len(us) >= 3:
-                rails.append(np.column_stack([us, low[us]]).astype(np.float64))
+            if float(low[cols].max()) - horizon < min_depth:
+                continue
+            mask_l = lbl == lid
+            ys_l = ys[mask_l]
+            v_span = int(ys_l.max() - ys_l.min())
+            u_span = int(cols[-1] - cols[0])
+            if v_span > u_span and v_span >= 12:
+                # Steep / vertical border: sample row-by-row so tall rails keep full resolution.
+                xs_l = xs[mask_l]
+                row_sum = np.bincount(ys_l, weights=xs_l, minlength=roi_h)
+                row_cnt = np.bincount(ys_l, minlength=roi_h)
+                vs = np.flatnonzero(row_cnt > 0)[::3]
+                if len(vs) >= 3:
+                    us_f = row_sum[vs] / row_cnt[vs]
+                    rails.append(np.column_stack([us_f, vs.astype(np.float64)]))
+            else:
+                us = cols[::4]
+                if len(us) >= 3:
+                    rails.append(np.column_stack([us, low[us]]).astype(np.float64))
 
-        rails.sort(key=lambda r: r[0, 0])
+        rails.sort(key=lambda r: float(np.min(r[:, 0])))
         joined: list[np.ndarray] = []
         for rail in rails:
             for i, prev in enumerate(joined):

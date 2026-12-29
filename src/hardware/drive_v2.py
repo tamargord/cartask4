@@ -28,15 +28,15 @@ WINDOW = "APEX v2 - Q or Esc to stop"
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/apex_v2_real_car.json"))
-    parser.add_argument("--seconds", type=float, default=5.0, help="Max drive duration (0..180)")
+    parser.add_argument("--seconds", type=float, default=90.0, help="Max drive duration (0..600)")
     parser.add_argument("--speed-cap", type=float, default=100.0, help="Upper cap on speed %% (0..100)")
     parser.add_argument("--dry-run", action="store_true", help="Camera/overlay only, never send UDP commands")
     parser.add_argument("--preview", action="store_true", help="Show live preview window")
     parser.add_argument("--record", type=Path, default=None, help="Directory to save original.mp4, overlay.mp4, commands.csv")
     args = parser.parse_args()
 
-    if not (0.0 < args.seconds <= 180.0):
-        parser.error("--seconds must be in (0, 180].")
+    if not (0.0 < args.seconds <= 600.0):
+        parser.error("--seconds must be in (0, 600].")
 
     if not args.dry_run:
         answer = input(

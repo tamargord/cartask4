@@ -61,7 +61,10 @@ def main() -> None:
         nargs="*",
         default=["pink_70x100", "white_70x100_a", "white_70x100_b", "white_45x130"],
     )
-    parser.add_argument("--ref-config", type=str, default="config.live_v6.yaml")
+    parser.add_argument("--ref-config", type=str, default="config.live_v8.yaml")
+    parser.add_argument("--real-car-physics", action="store_true", help="Use config's physical byte ranges & empirical floor speeds")
+    parser.add_argument("--rtsp-fidelity", action="store_true", help="Simulate H.264 YUV420p 4:2:0 chroma subsampling")
+    parser.add_argument("--window-glare", action="store_true", help="Simulate specular window glare on board")
     parser.add_argument("--randomize", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--record", type=Path, default=None, help="Optional output folder for video/CSV")
@@ -90,6 +93,9 @@ def main() -> None:
                 config_file=args.ref_config,
                 seed=args.seed,
                 randomize=args.randomize,
+                car_model=cfg.car_model if args.real_car_physics else None,
+                rtsp_fidelity=args.rtsp_fidelity,
+                window_glare=args.window_glare,
             )
             rec = (args.record / f"board_{board}_{args.direction}") if args.record else None
             res = run_one(cfg, backend, speed_cap=args.speed_cap, record_dir=rec)
