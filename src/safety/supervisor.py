@@ -63,6 +63,11 @@ class SafetySupervisor:
         else:
             self._consecutive_lost = 0
 
+        if lane.state == TrackingState.LOST and self._cfg.stop_on_lost:
+            return DriveCommand.stop(), SafetyStatus(
+                True, "lane_not_verified", False, self._consecutive_lost
+            )
+
         if self._consecutive_lost >= self._cfg.max_consecutive_lost:
             return DriveCommand.stop(), SafetyStatus(
                 True, "lane_lost_timeout", False, self._consecutive_lost

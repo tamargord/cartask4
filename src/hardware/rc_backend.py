@@ -53,6 +53,7 @@ class PhysicalCarBackend(CarBackend):
         self._lock = Lock()
         self._latest: FramePacket | None = None
         self._last_delivered_idx = -1
+        self._last_delivered_ts: float | None = None
         self._reader: Thread | None = None
         self._meta = VideoMeta(640, 360, 25.0, None)
         self._error: Exception | None = None
@@ -78,6 +79,9 @@ class PhysicalCarBackend(CarBackend):
 
         self._stop_evt.clear()
         self._error = None
+        self._latest = None
+        self._last_delivered_idx = -1
+        self._last_delivered_ts = None
         self._reader = Thread(target=self._grab_loop, args=(cap,), daemon=True)
         self._reader.start()
 
@@ -103,8 +107,15 @@ class PhysicalCarBackend(CarBackend):
                 return None
             with self._lock:
                 pkt = self._latest
+            now = perf_counter()
+            if self._last_delivered_ts is not None and now - self._last_delivered_ts >= self._safety.frame_timeout_s:
+                # End the run rather than wait fault_timeout_s with previous motor command active.
+                return None
             if pkt is not None and pkt.frame_idx != self._last_delivered_idx:
+                if now - pkt.timestamp >= self._safety.frame_timeout_s:
+                    return None
                 self._last_delivered_idx = pkt.frame_idx
+                self._last_delivered_ts = pkt.timestamp
                 return pkt
             if perf_counter() >= deadline:
                 return None
@@ -115,6 +126,9 @@ class PhysicalCarBackend(CarBackend):
         if self._dry_run or self._sock is None:
             return
         safe = command.clamped()
+        if self._last_delivered_ts is None or perf_counter() - self._last_delivered_ts >= self._safety.frame_timeout_s:
+            self.emergency_stop()
+            raise RuntimeError("Camera frame stale before motor dispatch")
         payload, _, _ = encode_control_packet(safe.wheel, safe.speed, self._car)
         self._sock.sendto(payload, (self._car.udp_ip, self._car.udp_port))
 

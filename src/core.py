@@ -254,6 +254,7 @@ class SafetyConfig:
     max_consecutive_lost: int = 25
     heartbeat_s: float = 0.05
     stop_burst_count: int = 10
+    stop_on_lost: bool = False
 
 
 @dataclass
