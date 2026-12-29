@@ -51,7 +51,7 @@
     "max_error_jump": 0.3,
     "reacquire_frames": 3,
     "max_hold_frames": 18,
-    "max_rail_only_frames": 180,
+    "max_rail_only_frames": 360,
     "hold_decay": 0.94,
     "lost_decay": 0.8,
     "min_confidence": 0.25,
