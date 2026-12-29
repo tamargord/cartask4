@@ -346,6 +346,10 @@ class AdaptivePidController:
                 if self._lock_time > cfg.long_turn_s:
                     share = min(1.0, self._lock_time / cfg.long_turn_s - 1.0)
                     speed -= share * max(0.0, speed - cfg.long_turn_speed)
+            # Traction governor: saturated left lock (R_min ~ 14 cm) with the car still far outside
+            # the lane means the car is understeering; slow down so the tyres can bite and recover.
+            if cfg.understeer_speed > 0.0 and steer_norm >= 0.85 and wheel < 50.0 + cfg.steer_trim and err < -cfg.understeer_err:
+                speed = min(speed, cfg.understeer_speed)
             # Require 0.12s (~3 frames) of confirmed straight track before opening high-speed throttle
             # so brief 1-2 frame dash-chain dropouts between linked S/C-bend turns never surge throttle.
             if turn_factor < 0.24:

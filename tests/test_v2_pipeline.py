@@ -332,6 +332,23 @@ def test_sbend_left_anticipation_and_throttle_debounce_prevent_surge() -> None:
     assert cmd_straight.speed > 78.0
 
 
+def test_understeer_governor_slows_saturated_left_lock_only() -> None:
+    """Saturated left lock with large outside error slows the car; right lock is unaffected."""
+    cfg = ControlConfig(min_speed=58.0, max_speed=100.0, long_turn_speed=58.0, understeer_speed=44.0)
+    left = LaneObservation(
+        TrackingState.TRACKING, lateral_error=-0.95, preview_heading=-0.6, preview_turn=0.6, confidence=0.9
+    )
+    right = LaneObservation(
+        TrackingState.TRACKING, lateral_error=0.95, preview_heading=0.6, preview_turn=0.6, confidence=0.9
+    )
+    ctl_l = AdaptivePidController(cfg, CarModelConfig())
+    ctl_r = AdaptivePidController(cfg, CarModelConfig())
+    cmd_l = ctl_l.compute(left, 0.0)
+    cmd_r = ctl_r.compute(right, 0.0)
+    assert cmd_l.wheel < 5.0 and cmd_l.speed <= 44.0
+    assert cmd_r.wheel > 95.0 and cmd_r.speed >= 58.0
+
+
 def test_sigma_delta_throttle_delivers_exact_fractional_duty_cycle() -> None:
     """Fractional throttle demand maps smoothly between integer UDP bytes and resets on stop."""
     from src.hardware.rc_backend import _SigmaDeltaThrottle

@@ -223,6 +223,10 @@ class ControlConfig:
     sight_camera_height_m: float = 0.052
     delay_comp: float = 1.15
     delay_comp_keep_error: float = 0.65
+    # Traction governor: when the (weaker) left lock is saturated and the car still sits far
+    # outside the lane, drop to this speed % until it recovers. 0 disables the governor.
+    understeer_speed: float = 0.0
+    understeer_err: float = 0.55
 
 
 @dataclass

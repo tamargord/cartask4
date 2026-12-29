@@ -79,11 +79,11 @@
     "steer_trim": 0.0,
     "max_wheel_step": 60.0,
     "min_speed": 58.0,
-    "max_speed": 100.0,
+    "max_speed": 96.0,
     "long_turn_s": 0.25,
     "long_turn_speed": 58.0,
     "turn_throttle_boost": 0.0,
-    "speed_deadband": 0.16,
+    "speed_deadband": 0.15,
     "lost_hold_speed": 40.0,
     "lost_speed": 0.0,
     "curvature_speed_weight": 1.1,
@@ -99,7 +99,9 @@
     "sight_turn_speed_mps": 0.065,
     "sight_camera_height_m": 0.052,
     "delay_comp": 0.7,
-    "delay_comp_keep_error": 0.68
+    "delay_comp_keep_error": 0.68,
+    "understeer_speed": 0.0,
+    "understeer_err": 0.55
   },
   "car_model": {
     "latency_s": 0.13,
