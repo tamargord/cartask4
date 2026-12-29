@@ -357,7 +357,7 @@ class AdaptivePidController:
             else:
                 self._straight_time = 0.0
             if self._straight_time < 0.12:
-                speed = min(speed, cfg.min_speed + 14.0)
+                speed = min(speed, cfg.min_speed + 7.0)
             speed = min(cfg.max_speed, speed)
 
         if lane.state == TrackingState.LOST:

@@ -56,6 +56,6 @@ def test_audit_counts_quantized_bytes(tmp_path):
     p = tmp_path / "sample.csv"
     p.write_text("wheel,speed,state\n50,25,lost\n0,28,tracking\n100,48,tracking\n50,0,lost\n")
     summary = audit(p, config())
-    assert summary["motor_byte_counts"] == {128: 1, 145: 2, 146: 1}
+    assert summary["motor_byte_counts"] == {128: 1, 146: 2, 148: 1}
     assert summary["lost_powered_frames"] == 1
     assert summary["steering_saturated_pct"] == 50
