@@ -180,6 +180,7 @@ class AdaptivePidController:
         self._sure_offset = 0.0
         self._lost_since: float | None = None
         self._lock_time = 0.0
+        self._straight_time = 0.0
         self._last_diag: ControlDiagnostics | None = None
         self._predictor.reset()
 
@@ -345,10 +346,19 @@ class AdaptivePidController:
                 if self._lock_time > cfg.long_turn_s:
                     share = min(1.0, self._lock_time / cfg.long_turn_s - 1.0)
                     speed -= share * max(0.0, speed - cfg.long_turn_speed)
+            # Require 0.12s (~3 frames) of confirmed straight track before opening high-speed throttle
+            # so brief 1-2 frame dash-chain dropouts between linked S/C-bend turns never surge throttle.
+            if turn_factor < 0.24:
+                self._straight_time = min(1.0, self._straight_time + dt)
+            else:
+                self._straight_time = 0.0
+            if self._straight_time < 0.12:
+                speed = min(speed, cfg.min_speed + 14.0)
             speed = min(cfg.max_speed, speed)
 
         if lane.state == TrackingState.LOST:
             self._lock_time = max(0.0, self._lock_time - 2.0 * dt)
+            self._straight_time = 0.0
 
         cmd = DriveCommand(wheel=wheel, speed=speed).clamped()
         self._prev_error = err

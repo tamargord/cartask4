@@ -113,7 +113,6 @@ class ContrastLaneTracker:
         ):
             return None
 
-        # Choose the most substantial connected border curve in view.
         _, _, xx, yy = max(rails, key=lambda r: len(r[2]))
         if len(xx) < 16:
             return None
@@ -148,7 +147,6 @@ class ContrastLaneTracker:
             sw,
             sh,
         )
-        # Keep continuous curve order from the endpoint nearest the car toward the turn exit.
         if math.hypot(float(rx[-1]), float(rz[-1])) < math.hypot(float(rx[0]), float(rz[0])):
             rx, rz = rx[::-1], rz[::-1]
 
@@ -157,8 +155,6 @@ class ContrastLaneTracker:
         norm = np.maximum(np.hypot(dx, dz), 1e-6)
         nx, nz = -dz / norm, dx / norm
 
-        # Orient normal toward the active lane interior; during an established turn,
-        # ensure `side * nx` has the same sign as the turn (`+1` right, `-1` left).
         prev_err = self.previous.lateral_error
         if abs(prev_err) > 0.22:
             want_sign = 1.0 if prev_err > 0.0 else -1.0
@@ -176,7 +172,6 @@ class ContrastLaneTracker:
         cz = np.maximum(0.04, rz + side * _HALF_LANE_M * nz)
         cu, cv = self._ground_to_roi(cx, cz, lo, sw, sh)
 
-        # Guard against flipping an active hard turn across center.
         cand_err = float(cx[-1] / 0.075)
         if abs(prev_err) > 0.42 and cand_err * prev_err < -0.05:
             return None
@@ -227,7 +222,6 @@ class ContrastLaneTracker:
         light_ink = mode == "light_on_dark" or (mode == "auto" and background < 90.0)
         pol = SurfacePolarity.LIGHT_ON_DARK if light_ink else SurfacePolarity.DARK_ON_LIGHT
 
-        # Adapt threshold down proportionally when window backlight darkens camera auto-exposure.
         backlight_scale = 1.0
         if not light_ink and background < 108.0:
             backlight_scale = max(0.55, background / 108.0)
@@ -249,7 +243,6 @@ class ContrastLaneTracker:
             mask &= (board_gate_mask > 0).astype(np.uint8)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _MASK_CLOSE_KERNEL)
 
-        # Suppress only full-width camera flash/glare (>82% of row), never horizontal hairpin borders.
         row_fill = np.mean(mask, axis=1)
         if np.any(row_fill > 0.82):
             mask[row_fill > 0.82, :] = 0
@@ -338,7 +331,6 @@ class ContrastLaneTracker:
                         right_candidates.append((u_med, idx_r))
                 if not left_candidates or not right_candidates:
                     continue
-                # Always pair the innermost left and right walls directly bracketing the lane center.
                 l_u, i_l = max(left_candidates, key=lambda c: c[0])
                 r_u, i_r = min(right_candidates, key=lambda c: c[0])
                 if i_l == i_r or not (sw * 0.22 < (r_u - l_u) < sw * 0.94):
@@ -362,6 +354,7 @@ class ContrastLaneTracker:
                 return self._miss("insufficient_dash_evidence")
 
         x, z = self._project_to_ground(pts[:, 0], pts[:, 1], lo, sw, sh)
+        far_chain_hdg = 0.0
         if note == "single_border_offset":
             near_i, far_i = 0, len(z) - 1
             near_x = float(pts[near_i, 0])
@@ -377,10 +370,14 @@ class ContrastLaneTracker:
                 near_i = max(0, min(near_i, len(z) - 2))
                 far_i = len(z) - 1
             near_x = float(pts[order[near_i], 0])
+            if len(z) >= 4:
+                chain_i = int(np.argmin(np.abs(z - 0.28)))
+                if chain_i > near_i:
+                    dz_c = max(0.08, float(z[chain_i] - z[near_i]))
+                    far_chain_hdg = float(np.clip((x[chain_i] - x[near_i]) / max(0.10, dz_c), -1.0, 1.0))
 
         aim_i = far_i if note == "single_border_offset" else near_i
         raw_err = float(np.clip(x[aim_i] / 0.075, -1.0, 1.0))
-        # Require confirmation only when a weak measurement flips across center to the opposite side.
         untrusted_jump = note != "image_dash_chain" or len(best) < 3
         if (
             untrusted_jump
@@ -399,10 +396,16 @@ class ContrastLaneTracker:
         self.jump_count = 0
         err = raw_err
         dz_span = max(0.05, float(z[far_i] - z[near_i])) if far_i != near_i else 0.10
-        heading = float(np.clip((x[far_i] - x[near_i]) / max(0.09, dz_span), -1.0, 1.0))
+        mid_hdg = float(np.clip((x[far_i] - x[near_i]) / max(0.09, dz_span), -1.0, 1.0))
+        # Left turns have a wider physical turning radius (R_min ~ 14.3 cm); when far dashes curve left
+        # and the car is entering on the outside (err > 0), blend far-chain heading early to turn in cleanly.
+        if far_chain_hdg < -0.25:
+            w_far = 0.72 if err > 0.02 else 0.15
+            heading = min(mid_hdg, (1.0 - w_far) * mid_hdg + w_far * far_chain_hdg)
+        else:
+            heading = mid_hdg
+        upcoming_turn = max(abs(heading), abs(far_chain_hdg) * 0.85)
 
-        # Near-border clearance & crossing-wall turn-in: classify each rail by its nearest
-        # anchor point so an outer border curving across center pushes inward, never into the wall.
         edge_bias = 0.0
         clear_ahead_z = 7.0
         if rails:
@@ -422,10 +425,8 @@ class ContrastLaneTracker:
                 if not np.any(close_mask):
                     continue
                 if near_anchor_x < 0.0:
-                    # Left border (possibly curving right ahead): push right (+)
                     push_r = max(push_r, max(0.0, 1.0 + float(np.max(rx_i[close_mask])) / margin_m))
                 else:
-                    # Right border (possibly curving left ahead): push left (-)
                     push_l = max(push_l, max(0.0, 1.0 - float(np.min(rx_i[close_mask])) / margin_m))
             edge_bias = float(np.clip(push_r - push_l, -1.0, 1.0)) * self.cfg.max_edge_bias
 
@@ -474,7 +475,7 @@ class ContrastLaneTracker:
             preview_heading=heading,
             curvature=heading * 0.65,
             edge_bias=edge_bias,
-            preview_turn=max(abs(heading), 1.0 if clear_ahead_z < 3.6 else 0.0),
+            preview_turn=max(upcoming_turn, 1.0 if clear_ahead_z < 3.6 else 0.0),
             clear_ahead_z=clear_ahead_z,
             confidence=conf,
             polarity=pol,

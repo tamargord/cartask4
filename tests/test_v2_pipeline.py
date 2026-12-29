@@ -296,3 +296,39 @@ def test_single_outer_border_guides_through_hairpin_and_expires_safely() -> None
     assert obs.state == TrackingState.LOST
     assert obs.confidence == 0.0
 
+
+def test_sbend_left_anticipation_and_throttle_debounce_prevent_surge() -> None:
+    """Wide entry into a left C/S-bend anticipates far left curvature without surging throttle."""
+    ctl_cfg = ControlConfig(min_speed=42.0, max_speed=84.0, speed_deadband=0.08)
+    ctl = AdaptivePidController(ctl_cfg, CarModelConfig())
+
+    # Active left cornering followed by a 2-frame (0.08s) straight dropout must stay at cornering byte tier.
+    in_turn = LaneObservation(
+        TrackingState.TRACKING,
+        lateral_error=0.15,
+        preview_heading=-0.70,
+        preview_turn=0.70,
+        confidence=0.85,
+    )
+    cmd_turn = ctl.compute(in_turn, 0.00)
+    assert cmd_turn.wheel < 25.0
+    assert cmd_turn.speed <= 45.0
+
+    brief_flat = LaneObservation(
+        TrackingState.TRACKING,
+        lateral_error=-0.01,
+        preview_heading=0.01,
+        preview_turn=0.01,
+        confidence=0.70,
+    )
+    cmd_blink_1 = ctl.compute(brief_flat, 0.04)
+    cmd_blink_2 = ctl.compute(brief_flat, 0.08)
+    assert cmd_blink_1.speed <= 56.0
+    assert cmd_blink_2.speed <= 56.0
+
+    # Sustained straightaway (>= 0.16s) opens full configured straightaway speed.
+    ctl.compute(brief_flat, 0.12)
+    cmd_straight = ctl.compute(brief_flat, 0.16)
+    assert cmd_straight.speed > 78.0
+
+
