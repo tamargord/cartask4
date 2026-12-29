@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from autonomy import bend_preview
 
 

@@ -14,8 +14,3 @@ output/
 *.apk.idsig
 *.p12
 *.jks
-motion.local.json
-motion.local.tmp
-calibration.json
-calibration.backup.json
-calibration.tmp

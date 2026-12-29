@@ -1,116 +1,31 @@
-# Requirements Traceability Matrix
+# Exercise 4 · Evidence and demonstration
 
-## Assignment 4 – The Amazing Race
+The numbered rows correspond to the assignment's To Do list. See the [race evidence](../races/) for recordings and command logs.
 
-### Purpose
+| Item | Evidence | Status |
+|---|---|---|
+| 1. Repository, scope and problem | [README](../README.md) | Prepared. Confirm grader access if sharing the private repository. |
+| 2. Requirements | [SRS](SRS.md) | Prepared |
+| 3. Technical comparison | [Simulation review](SIMULATION_REVIEW.md) | Prepared |
+| 4. FPV simulator | [Board geometry, camera and motion](../src/simulation/board.py) | Executed |
+| 5. Autonomous driving in simulation | [Shared control loop](../src/pipeline.py), races/board_pink_70x100_cw | Recorded |
+| 6. Real camera overlay | races/20261229-223702/overlay.mp4 | Centerline, steering and speed displayed |
+| 7. Training and benchmarking | [Calibration and results](FINAL_RESULTS.md) | Simulation and physical video measured |
+| 8. Testing strategy | [Test plan](TESTING_STRATEGY.md) | Automated checks passed |
+| 9. Race recordings | races/20261229-222846, races/20261229-223702 and simulation folder | Saved video and CSV samples aligned. Capture gaps disclosed in results. |
+| 10. In-class demonstration | External view and onboard recording | Pending live demonstration |
+| 11. Conclusions | [Results and limitations](FINAL_RESULTS.md) | Prepared for the recorded trials |
+| Smartphone requirement | [Precision web app](../src/web/precision.html) | Live simulation video and changing telemetry confirmed on an iPhone via personal hotspot. Stop API tested on loopback. Physical phone-stop test pending. |
 
-This document tracks every requirement from the original
-assignment and connects it to its implementation,
-verification method and supporting evidence.
+## Class checklist
 
-A requirement must not be marked VERIFIED until its
-acceptance criteria have been tested and evidence exists.
+- [ ] Install dependencies before connecting to the car. Open the simulation and phone link on the demonstration network.
+- [ ] Place the vehicle on the starting straight, check battery and camera, and clear the lane. Show the stationary preview.
+- [ ] Frame the entire course with a second camera. Mark the start line in view. Start the external recording before the autonomous run.
+- [ ] Run the 60-second command in the README. Keep manual steering out of the loop. Stop if the car leaves the lane.
+- [ ] Record the time between crossings, any boundary violations and the number of legal laps. Save the external video, configuration, CSV and both onboard videos.
+- [ ] Add the class result and check that the submitted files open from a separate account.
 
-## Status Definitions
+## Playback order
 
-- PENDING: Work has not started.
-- IN PROGRESS: Implementation or documentation is ongoing.
-- IMPLEMENTED: Implementation exists but is not fully verified.
-- VERIFIED: Acceptance criteria have been tested successfully.
-
-## 1. Original Assignment Requirements
-
-| ID | Source | Requirement | Planned Evidence | Status |
-|---|---|---|---|---|
-| R01 | Goal | End-to-end autonomous RC car framework | Integrated system and live demo | PENDING |
-| R02 | Guideline 1 | Complete one full lap in under 60 seconds | Physical race recording | PENDING |
-| R03 | Guideline 1 | Remain inside the driving lane | Race video and lane departure evaluation | PENDING |
-| R04 | Guideline 1 | Support changes in track layout | Generalization tests | PENDING |
-| R05 | Guideline 2a | Detect the lane center in real time | FPV overlay video | PENDING |
-| R06 | Guideline 2a | Display required wheel and speed commands | Annotated video | PENDING |
-| R07 | Guideline 2b | Find or construct a related FPV simulator | Simulator implementation and review | PENDING |
-| R08 | Guideline 2b | Demonstrate autonomous control in simulation | Recorded simulation experiment | PENDING |
-| R09 | Guideline 2b | Simulation resembles real FPV video and control | Simulation-to-real comparison | PENDING |
-| R10 | Guideline 3 | Maximize completed laps in one minute | Race benchmark results | PENDING |
-| R11 | Guideline 4 | No human in the driving control loop | Autonomous race demonstration | PENDING |
-| R12 | Guideline 5 | Accessible repository for non-CS students | README and usability evaluation | IN PROGRESS |
-| R13 | Requirement 1 | Working live demonstration in class | Recorded class demonstration | PENDING |
-| R14 | Requirement 2 | Simple smartphone web application | src/web, tests/test_web.py, physical phone test pending | IMPLEMENTED |
-| R15 | To Do 1 | Create a repository | GitHub repository | VERIFIED |
-| R16 | To Do 1 | Define the problem and project scope | README.md | IMPLEMENTED |
-| R17 | To Do 2 | Define an SRS document | docs/SRS.md | IMPLEMENTED |
-| R18 | To Do 3 | Technical review of related simulations | docs/SIMULATION_REVIEW.md | PENDING |
-| R19 | To Do 4 | Select or construct the optimal simulation | Comparison and implementation | PENDING |
-| R20 | To Do 5 | Closed-loop driving control in simulation | Simulation integration tests | PENDING |
-| R21 | To Do 6 | Overlay lane center, wheel and speed on RC video | Recorded overlay video | PENDING |
-| R22 | To Do 7 | Define training and calibration mechanism | Training documentation and implementation | PENDING |
-| R23 | To Do 7 | Benchmark the system in simulation | Simulation benchmark report | PENDING |
-| R24 | To Do 7 | Benchmark the system on real videos | Real-video benchmark report | PENDING |
-| R25 | To Do 8 | Define testing strategy | docs/TESTING_STRATEGY.md | PENDING |
-| R26 | To Do 9 | Perform a set of races | Race experiment records | PENDING |
-| R27 | To Do 9 | Record original race video | Original video files | PENDING |
-| R28 | To Do 9 | Record overlay race video | Annotated video files | PENDING |
-| R29 | To Do 9 | Generate CSV with time, frame, wheel and speed | Race CSV files | PENDING |
-| R30 | To Do 9 | Preserve original video frame rate in CSV | Frame alignment verification | PENDING |
-| R31 | To Do 10 | Perform and record classroom demo | Classroom demo recording | PENDING |
-| R32 | To Do 11 | Document final framework results | docs/FINAL_RESULTS.md | PENDING |
-
-## 2. Additional Engineering Quality Targets
-
-These targets are internal project goals and are not
-additional mandatory requirements from the instructor.
-
-| ID | Quality Target | Verification | Status |
-|---|---|---|---|
-| Q01 | Stable lane-centered driving | Lateral deviation measurements | PENDING |
-| Q02 | Anticipatory steering | Sharp curve tests | PENDING |
-| Q03 | Adaptive speed before curves | Speed and curvature analysis | PENDING |
-| Q04 | Minimal steering oscillation | Steering command analysis | PENDING |
-| Q05 | Robust detection under motion blur | Recorded video tests | PENDING |
-| Q06 | Robust detection under lighting changes | Recorded video tests | PENDING |
-| Q07 | Handle partial lane visibility | Perception robustness tests | PENDING |
-| Q08 | Reject stale camera frames | Timeout tests | PENDING |
-| Q09 | Reject stale driving commands | Watchdog tests | PENDING |
-| Q10 | Safe communication failure behavior | Physical hardware tests | PENDING |
-| Q11 | Ten consecutive simulated laps without departure | Simulation benchmark | PENDING |
-| Q12 | Generalization to unseen videos | Held-out dataset evaluation | PENDING |
-| Q13 | Repeatable hardware calibration | Calibration experiments | PENDING |
-| Q14 | Measure end-to-end control latency | Performance benchmark | PENDING |
-| Q15 | Independent video and control transmission loops | Integration tests | PENDING |
-
-## 3. Verification Rules
-
-1. Documentation alone does not prove implementation.
-2. Implementation alone does not prove successful operation.
-3. Simulation success does not prove physical car success.
-4. Recorded video processing does not prove closed-loop driving.
-5. Physical race results must be supported by actual recordings.
-6. Benchmark results must reflect measured performance.
-7. Required submission artifacts must remain accessible.
-8. Every original assignment requirement must be reviewed
-   before submission.
-
-## 4. Final Submission Audit
-
-Before submission:
-
-- [ ] Review the original assignment document again.
-- [ ] Verify every mandatory requirement.
-- [ ] Link requirements to implementation files.
-- [ ] Link requirements to relevant tests.
-- [ ] Confirm all required recordings are available.
-- [ ] Confirm CSV files match their original videos.
-- [ ] Verify smartphone application functionality.
-- [ ] Verify physical autonomous driving.
-- [ ] Confirm README setup and execution instructions.
-- [ ] Document limitations honestly.
-- [ ] Confirm final GitHub repository contents.
-
-## 5. References
-
-Original assignment:
-Ex4 – The Amazing Race: Real-time Autonomous Control
-of RC cars.
-
-Software Requirements Specification:
-docs/SRS.md
+Start with 20261229-223702/overlay.mp4 to see the controls. Compare the same timestamps in original.mp4 and commands.csv. Use the simulation folder to show a measured lap and the older physical recording to compare approaches.

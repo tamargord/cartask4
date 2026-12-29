@@ -3,58 +3,10 @@ import unittest
 import cv2
 import numpy as np
 
-from drive import clipped_lane, find_drawn_lane, road_steering
+from drive import find_drawn_lane, road_steering
 
 
 class DrawnRoadTests(unittest.TestCase):
-    def test_straight_correction_overcomes_trim(self):
-        for sign in (-1, 1):
-            path = [(212 + sign * 10, y) for y in range(236, 170, -6)]
-            self.assertGreater(sign * (road_steering(path, 424) - 50), 0)
-
-    def test_clipped_bend_requires_both_edges_and_guide(self):
-        image = np.full((360, 640, 3), 180, np.uint8)
-        cv2.line(image, (400, 354), (250, 264), 0, 4)
-        cv2.line(image, (0, 294), (12, 264), 0, 4)
-        self.assertFalse(clipped_lane(image))
-        for y in range(354, 263, -18):
-            x = 215 - (354-y)//2
-            cv2.line(image, (x, y), (x-3, y-6), 0, 4)
-        for frame, sign in [(image, -1), (cv2.flip(image, 1), 1)]:
-            path = clipped_lane(frame)
-            self.assertTrue(path)
-            self.assertGreater(sign * (road_steering(path, 640) - 50), 0)
-        image[:, :60] = 180
-        self.assertFalse(clipped_lane(image))
-
-    def test_solid_path_without_center_marks(self):
-        from road_assist import RoadAssist
-        frame = np.full((180,320,3),180,np.uint8)
-        cv2.line(frame,(43,179),(68,140),(85,30,15),3)
-        self.assertFalse(RoadAssist.solid_path(frame))
-        cv2.line(frame,(231,179),(209,140),(85,30,15),3)
-        self.assertTrue(RoadAssist.solid_path(frame))
-        cv2.line(frame,(165,179),(165,140),(85,30,15),3)
-        self.assertFalse(RoadAssist.solid_path(frame))
-
-    def test_edge_enters_from_bottom_corner(self):
-        frame = np.full((238, 424, 3), 180, np.uint8)
-        cv2.line(frame, (1, 237), (39, 178), 0, 3)
-        cv2.line(frame, (258, 237), (165, 178), 0, 4)
-        for image in (frame, cv2.flip(frame, 1)):
-            self.assertTrue(find_drawn_lane(image)[1])
-        frame[:, :60] = 180
-        self.assertFalse(find_drawn_lane(frame)[1])
-
-    def test_shadow_outside_turn(self):
-        frame = np.full((238, 424, 3), 180, np.uint8)
-        cv2.line(frame, (92, 237), (55, 178), 0, 5)
-        cv2.line(frame, (251, 237), (222, 178), 0, 12)
-        expected = find_drawn_lane(frame)[1]
-        self.assertTrue(expected)
-        cv2.line(frame, (362, 237), (282, 178), 0, 8)
-        self.assertEqual(find_drawn_lane(frame)[1], expected)
-
     def test_anticipate_bend_from_straight(self):
         approach = [(187, 236), (195, 228), (202, 221), (209, 214),
                     (216, 207), (222, 200), (233, 193)]

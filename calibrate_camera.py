@@ -1,4 +1,8 @@
-"""Estimate intrinsics and a metric inverse perspective map from checkerboard captures."""
+"""Build a candidate ground-plane calibration from a measured straight section.
+
+No motor or live-camera access. The output is deliberately not installed as
+calibration.json: review the reprojection and preflight before deployment.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -6,52 +10,83 @@ import cv2
 import numpy as np
 
 
-def calibrate(images, floor, shape, square, origin, first):
-    grid = np.zeros((shape[0]*shape[1],3),np.float32)
-    grid[:,:2] = np.mgrid[:shape[0],:shape[1]].T.reshape(-1,2)*square
-    points = []
-    size = None
-    for path in [*images, floor]:
-        gray = cv2.imread(str(path),cv2.IMREAD_GRAYSCALE)
-        if gray is None or size and gray.shape[::-1]!=size:
-            raise ValueError(f'Unreadable or inconsistent resolution: {path}')
-        size = gray.shape[::-1]
-        found, corners = cv2.findChessboardCornersSB(gray,shape)
-        if not found:
-            raise ValueError(f'Checkerboard missing: {path}')
-        points.append(corners)
-    if len(images)<10:
-        raise ValueError('Capture at least ten distinct poses')
-    rms,K,dist,_,_ = cv2.calibrateCamera([grid]*len(images),points[:-1],size,None,None)
-    if not np.isfinite(rms) or rms>1.2:
-        raise ValueError(f'Check lens and checkerboard coverage. RMS {rms:.3f}px')
-    pixels = cv2.undistortPoints(points[-1],K,dist,P=K).reshape(-1,2)
-    # Orient the floor board with columns pointing right and rows toward the car.
-    ordered = pixels.reshape(shape[1],shape[0],2)
-    if ordered[0,0,0]>ordered[0,-1,0]:
-        ordered = ordered[:,::-1]
-    if ordered[0,0,1]>ordered[-1,0,1]:
-        ordered = ordered[::-1]
-    metric = grid[:,:2]*[1,-1]+origin
-    H,_ = cv2.findHomography(ordered.reshape(-1,2),metric)
-    projected = cv2.perspectiveTransform(ordered.reshape(-1,1,2),H).reshape(-1,2)
-    err = float(np.max(np.linalg.norm(projected-metric,axis=1)))
-    if not np.isfinite(err) or err>.02:
-        raise ValueError('Ground reprojection error exceeds 2 cm')
-    return dict(size=size,K=K.tolist(),dist=dist.ravel().tolist(),H=H.tolist(),first=first,
-                rms_px=rms,max_ground_error_m=err,estimated=False)
+def make_model(points, size, width, near, far):
+    """Points: near-left, near-right, far-left, far-right (image pixels).
+
+    Distances are metres from the rear axle on a centred, straight car.
+    """
+    p = np.asarray(points, np.float32)
+    w, h = size
+    if (p.shape != (4, 2) or not np.isfinite(p).all()
+            or not np.isfinite([width, near, far]).all()
+            or not .15 <= width <= 2 or not .1 <= near < far <= 4
+            or far-near < .1 or np.any(p < 0)
+            or np.any(p[:, 0] >= w) or np.any(p[:, 1] >= h)):
+        raise ValueError("Invalid calibration measurements or image points")
+    if (p[0,0] >= p[1,0] or p[2,0] >= p[3,0]
+            or min(p[:2,1]) <= max(p[2:,1])
+            or cv2.contourArea(p[[0,1,3,2]]) < .003*w*h
+            or not cv2.isContourConvex(p[[0,1,3,2]])):
+        raise ValueError("Select four distinct, correctly ordered rectangle corners")
+    ground = np.float32([[-width/2, near], [width/2, near],
+                         [-width/2, far], [width/2, far]])
+    H = cv2.getPerspectiveTransform(p, ground)
+    if not np.isfinite(H).all() or abs(np.linalg.det(H)) < 1e-12:
+        raise ValueError("Degenerate calibration")
+    return dict(H=H.tolist(), size=[int(w), int(h)], first=float(near),
+                estimated=False, paper_edges=True)
 
 
-if __name__=='__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('folder',type=Path)
-    parser.add_argument('--shape',type=int,nargs=2,default=(9,6))
-    parser.add_argument('--square',type=float,required=True)
-    parser.add_argument('--origin',nargs=2,type=float,required=True)
-    parser.add_argument('--first',type=float,required=True)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path, help="Raw image of measured straight section")
+    parser.add_argument("--width", required=True, type=float, help="Measured lane width in metres")
+    parser.add_argument("--near", required=True, type=float, help="Near cross-section distance in metres")
+    parser.add_argument("--far", required=True, type=float, help="Far cross-section distance in metres")
+    parser.add_argument("--output", type=Path, default=Path("output/calibration-candidate.json"))
     args = parser.parse_args()
-    model = calibrate(sorted(args.folder.glob('pose*.png')),args.folder/'floor.png',
-                      tuple(args.shape),args.square,args.origin,args.first)
-    Path('calibration.json').write_text(json.dumps(model,indent=2))
-    marker = cv2.aruco.generateImageMarker(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50),0,600)
-    cv2.imwrite('output/start-marker.png',cv2.copyMakeBorder(marker,100,100,100,100,cv2.BORDER_CONSTANT,value=255))
+    if args.output.resolve() == Path("calibration.json").resolve():
+        parser.error("Save a candidate first; do not overwrite active calibration")
+    frame = cv2.imread(str(args.image))
+    if frame is None:
+        parser.error("Cannot read image")
+    h,w = frame.shape[:2]
+    scale = min(1., 1000/w, 700/h)
+    shown = cv2.resize(frame,(round(w*scale),round(h*scale)))
+    points = []
+    labels = ("near left", "near right", "far left", "far right")
+    name = "Calibration: click in order; Enter=save, R=reset, Esc=cancel"
+
+    def click(event,x,y,flags,param):
+        if event==cv2.EVENT_LBUTTONDOWN and len(points)<4:
+            points.append((x/scale,y/scale))
+    cv2.namedWindow(name)
+    cv2.setMouseCallback(name,click)
+    try:
+        while True:
+            canvas=shown.copy()
+            for i,(x,y) in enumerate(points):
+                pos=(round(x*scale),round(y*scale))
+                cv2.circle(canvas,pos,6,(0,255,255),-1)
+                cv2.putText(canvas,labels[i],pos,cv2.FONT_HERSHEY_SIMPLEX,.6,(0,255,255),2)
+            prompt = "Click "+labels[len(points)] if len(points)<4 else "Enter to save candidate"
+            cv2.putText(canvas,prompt,(10,25),cv2.FONT_HERSHEY_SIMPLEX,.65,(0,255,255),2)
+            cv2.imshow(name,canvas)
+            key=cv2.waitKey(30)&255
+            if key==27 or cv2.getWindowProperty(name,cv2.WND_PROP_VISIBLE)<1:
+                return
+            if key in (ord('r'),ord('R')):
+                points.clear()
+            if key in (10,13) and len(points)==4:
+                model=make_model(points,[w,h],args.width,args.near,args.far)
+                args.output.parent.mkdir(parents=True,exist_ok=True)
+                args.output.write_text(json.dumps(model,indent=2))
+                print("Candidate written:",args.output)
+                print("Not activated. Verify on separate raw images first.")
+                return
+    finally:
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

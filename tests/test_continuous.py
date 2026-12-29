@@ -36,3 +36,4 @@ class Continuous(unittest.TestCase):
             self.assertGreater(result['seconds'],60)
             self.assertEqual(result['status'],'Stopped')
             motor.return_value.__exit__.assert_called_once()
+

@@ -29,7 +29,7 @@ p{color:#bdc7ca;line-height:1.45;margin:12px 0}
 footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);background:#101315;width:min(100%,640px);padding:12px 16px max(14px,env(safe-area-inset-bottom));border-top:1px solid #31373a}
 button{flex:1;min-height:56px;background:#c7fa55;color:#101315;border:0;cursor:pointer;font-size:16px}
 button:disabled{opacity:.42;cursor:default}
-#stop{background:#ff645e}footer{z-index:3}#alert{color:#ffb277;overflow-wrap:anywhere}
+#stop{background:#ff645e}#stopStatus{color:#ffb277;font-weight:650}#resetStop{display:block;width:100%;margin:8px 0;background:#262c31;color:#fff}footer{z-index:3}#alert{color:#ffb277;overflow-wrap:anywhere}
 @media(min-width:900px){
  main{max-width:1320px;padding:32px;display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,32%);column-gap:32px}
  header,#mode,h1{grid-column:1/-1}
@@ -53,104 +53,12 @@ summary{cursor:pointer;font-weight:600}
 figcaption{display:flex;gap:16px;flex-wrap:wrap;font:13px system-ui;color:#cad2d8;margin:12px 0}
 figcaption span:before{content:"";display:inline-block;width:16px;height:3px;background:var(--ink);vertical-align:middle;margin-right:6px}
 figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:block}
-footer{gap:12px}
-footer button{min-height:64px;touch-action:manipulation}
-#start:enabled:hover{background:#dbff8b}
-#stop:hover{background:#ff8580}
-#hint{margin:0 0 10px}
-#alert:empty{display:none}
-@media(min-width:900px){footer{top:0;bottom:auto;padding:10px 0;border:0}}
-@media(max-width:899px){footer{top:auto;bottom:0}}
-
-#scan{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:12px 14px;background:#1c2428;border-radius:12px}
-#scan i{width:9px;height:9px;border-radius:50%;background:#ffc36a}
-#scan.good i{background:#51e6ff;box-shadow:0 0 10px #51e6ff66}
-#scan b{font-size:14px;margin:0}
-#score{margin-left:auto;color:#b8eaf1}
-figure{margin-bottom:0;height:auto;aspect-ratio:auto;background:transparent}
-#feed{aspect-ratio:16/9;background:#202629}
-#empty:not([hidden]){display:grid;position:static;aspect-ratio:16/9;place-items:center;background:#202629;border-radius:16px}
-figcaption{gap:8px 14px;margin-bottom:18px}
-#ink:before{width:8px;height:8px;border-radius:50%}
-@media(max-width:899px){main{padding-bottom:calc(124px + env(safe-area-inset-bottom))}header{margin-bottom:12px}}
-
-#sharing summary{color:#c7fa55}
-#sharing button,#invite{width:100%;margin-top:8px;min-height:44px}
-#invite{font:13px monospace}
-#revoke{background:#3f2729;color:#ffaaa4}
-#shareStatus{margin-top:10px;color:#b8eaf1}
-
-#overhead{display:grid;grid-template-columns:45% 1fr;gap:14px;align-items:center;margin:14px 0;background:#191f24;padding:12px;border-radius:14px}
-#bird{border-radius:8px;max-height:165px}
-#prediction{text-transform:capitalize;font-size:21px;color:#c7fa55}
-#guidance{margin:4px 0}
-#cameraTools button{min-height:44px;margin:6px 0;width:100%}
-#cameraTools #resetCal{background:#35404a;color:white}
-#steps{color:#c7fa55}
-#toolMessage{color:#ffc36a}
-
-#pattern{display:none}
-@media print{
- @page{size:A4 portrait;margin:15mm}
- body{background:white;color:black}
- main{display:none}
- #pattern{display:block;font:14px system-ui}
- #pattern svg{display:block;margin:18mm auto;width:150mm;height:105mm}
-}
 </style>
 <main>
 <header><strong>APEX</strong><span id="link">Connecting</span></header>
 <div id="mode">Race control</div><h1 id="phase">Waiting for feed</h1>
-<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"><figcaption><span id="ink" style="--ink:#32e6ff">Detected ink</span><span style="--ink:#1464ff">Left edge</span><span style="--ink:#2ddc2d">Right edge</span><span style="--ink:#fff500">Road center</span><span style="--ink:#f59bf5">Steering path</span></figcaption></figure>
+<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"><figcaption><span style="--ink:#1464ff">Left edge</span><span style="--ink:#2ddc2d">Right edge</span><span style="--ink:#fff500">Road center</span><span style="--ink:#f59bf5">Steering guide</span></figcaption></figure>
 <aside>
-<div id="scan"><i></i><b id="status">Waiting for camera</b><span id="score"></span></div>
-<p id="alert" role="alert"></p>
-<form id="recover" hidden>
-<label>Paste the full guest link or the code after #</label>
-<input type="password" id="guestKey" autocomplete="off" aria-label="Guest link or code" style="width:100%;margin:10px 0">
-<button type="submit">Connect to dashboard</button>
-</form><p id="hint"></p>
-<footer><button id="start" disabled>Start race</button><button id="stop">Emergency stop</button></footer>
-
-<div id="overhead" hidden>
-<div><small>Bird's-eye view</small><img id="bird" alt="Projected road markings and estimated lane"></div>
-<div><small>Turn ahead</small><b id="prediction"></b><p id="guidance"></p><small id="suggested"></small><small id="centerDistance" hidden></small></div>
-</div>
-<div id="cameraTools" hidden>
-<button id="testToggle">Test without motors</button>
-<details id="calibrate" hidden><summary>Auto calibration</summary>
-<p>Keep the car still. Use a checkerboard with 10 by 7 squares (9 by 6 inner corners). Keep the entire pattern visible.</p>
-<button id="printPattern">Print checkerboard</button><p id="steps"></p>
-<div id="floorFields" hidden>
-<p>Lay the board flat, long side across the lane. Measure from the center of the rear axle to the far left inner corner. Right is positive. Enter millimeters.</p>
-<label>Square side<input id="square" type="number"></label>
-<label>Corner lateral offset<input id="x" type="number"></label>
-<label>Corner forward distance<input id="z" type="number"></label>
-<label>Nearest visible floor distance<input id="first" type="number"></label>
-<label>Road width between edges<input id="road" type="number"></label>
-</div>
-<button id="capture">Capture pose</button>
-<button id="saveCal" hidden>Apply camera calibration</button>
-<button id="resetCal">Discard captures</button>
-</details>
-<details id="motionPanel" hidden>
-<summary>Car measurements</summary>
-<p>Apply camera calibration first. Measure the turning circle at low speed from the center of the rear axle. Enter half the diameter for each radius.</p>
-<label>Left radius (mm)<input type="number" id="left_mm"></label>
-<label>Right radius (mm)<input type="number" id="right_mm"></label>
-<label>Car width (mm)<input type="number" id="body_mm"></label>
-<label>Car length (mm)<input type="number" id="length_mm"></label>
-<p>Divide distance in mm by time in seconds for each throttle setting. Measure the total delay from seeing a change to steering response.</p>
-<label>Low throttle (mm/s)<input type="number" id="slow_mm_s"></label>
-<label>High throttle (mm/s)<input type="number" id="fast_mm_s"></label>
-<label>Response delay (ms)<input type="number" id="lag_ms"></label>
-<label>Straight wheel % minus 50<input type="number" id="trim" min="-20" max="20"></label>
-<p id="motionState"></p>
-<button id="saveMotion">Use measured motion</button>
-<button id="clearMotion">Restore default motion</button>
-</details>
-<p id="toolMessage" role="status"></p>
-</div>
 <section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
 <progress id="progress" value="0" max="60"></progress>
 <article>
@@ -158,119 +66,32 @@ figcaption{gap:8px 14px;margin-bottom:18px}
 <div><small>Speed command</small><b id="speed">—</b><meter id="power" min="0" max="100" value="0"></meter></div>
 </article>
 <div id="live" aria-live="polite"></div>
-<details id="sharing" hidden><summary>Share dashboard</summary>
-<p>Send a private link that lasts 30 minutes. Anyone with the link can use it. Keep this computer online and APEX running.</p>
-<label id="networkRow">Connection<select id="network"><option value="public">Web link</option><option value="private">Tailscale</option></select></label>
-<label id="permission">Guest access<select id="access"><option value="view">Watch only</option><option value="control">Watch and drive</option></select></label>
-<p id="warning"></p>
-<button id="createLink">Create guest link</button>
-<div id="shareStatus" role="status"></div>
-<input id="invite" readonly hidden aria-label="Guest link">
-<button id="copyLink" hidden>Copy guest link</button>
-<button id="copySeparate" hidden>Copy address and separate code</button>
-<button id="revoke" hidden>Revoke link</button>
-</details>
-<details id="settings"><summary>Driving settings</summary>
 <fieldset id="setup">
-
-<label>Controller<select id="algorithm"><option value="dashes">Follow dotted line</option><option value="pursuit">Adaptive Pure Pursuit</option><option value="pd">PD baseline</option></select></label>
-<label id="course">Track<select id="layout"><option value="practice">Practice</option><option value="compact">Compact</option><option value="hairpin">Hairpins (0.5 m)</option><option value="paper">Paper</option><option value="paper-dec25">Paper · Dec 25</option></select></label>
+<label>Enable autonomous driving<input id="enable" type="checkbox"></label>
+<label>Controller<select id="algorithm"><option value="pursuit">Adaptive Pure Pursuit</option><option value="pd">PD baseline</option></select></label>
+<label id="course">Track<select id="layout"><option value="practice">Practice</option><option value="compact">Compact</option><option value="paper">Paper</option><option value="paper-dec25">Paper · Dec 25</option></select></label>
 <label id="opt">Use tuned simulation preset<input type="checkbox" id="tuned"></label>
 <details><summary>Controller settings</summary><p>Blank fields use the selected preset.</p><div id="params"></div></details>
 <label>Race duration<select id="limit"><option value="1">1 sec</option><option value="5">5 sec</option><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></label>
-</fieldset></details>
+</fieldset>
+<p id="alert" role="alert"></p><p id="stopStatus" role="status" hidden></p><button id="resetStop" hidden>Reset emergency stop</button><button id="snapshot" hidden>Save raw camera image</button><p id="hint"></p>
+<footer><button id="start" disabled>Start race</button><button id="stop">Emergency stop</button></footer>
 <details id="history"><summary>Race results and downloads</summary><div id="results"></div></details>
 </aside>
 </main>
-<div id="pattern">
-<h2>APEX camera calibration</h2>
-Print at 100% scale. Leave the white margin intact. Measure a square before calibration.
-<svg viewBox="0 0 10 7" xmlns="http://www.w3.org/2000/svg">
-<defs><pattern id="checks" width="2" height="2" patternUnits="userSpaceOnUse">
-<rect width="1" height="1"/><rect x="1" y="1" width="1" height="1"/>
-</pattern></defs><rect width="10" height="7" fill="url(#checks)"/></svg>
-10 by 7 squares, 15 mm each at actual size. The pattern should measure 150 by 105 mm.
-</div>
 <script>
 const el=id=>document.getElementById(id)
-const remote=location.hostname.endsWith('.pinggy-free.link')
-const key=location.hash.slice(1).trim()
-el('recover').onsubmit=event=>{
- event.preventDefault()
- const input=el('guestKey').value.trim()
- const code=input.split('#').pop()
- if(!/^[a-zA-Z0-9_-]{43}$/.test(code)){
-  el('alert').textContent='Copy the entire link from the host, including the code after #.'
-  return
- }
- if(input.includes('#')&&input.split('#')[0]!==location.origin+'/'){
-  el('alert').textContent='That link belongs to another address. Open the full link in your browser.'
-  return
- }
- location.hash=code
- location.reload()
-}
+const key=location.hash.slice(1)
 const owner=crypto.getRandomValues(new Uint32Array(4)).join('-')
-let initial=true, real=false, busy=false, active=false, serial=0
+let initial=true, real=false, busy=false, active=false, serial=0, ready=false
 for(const [id,title] of Object.entries({near:'Short lookahead (m)',far:'Long lookahead (m)',top:'Max speed (%)',corner:'Turn speed (%)',smoothing:'Steering smoothing',rate:'Steering rate (%/s)',gain:'Steering gain',threshold:'Confidence floor',kp:'PD proportional',kd:'PD derivative'})){
  const label=document.createElement('label'),input=document.createElement('input')
  label.textContent=title
  input.type='number'; input.step='any'; input.id=id; input.placeholder='Default'
  label.append(input);el('params').append(label)
 }
-let guest=false,readOnly=false
-function accessWarning(){
- el('warning').textContent=real&&el('access').value==='control'?
-  'The guest can start the physical car. Stay beside it with the power switch accessible. '+(el('network').value==='private'?'Tailscale access required.':'Pinggy relays the camera feed.'):
-  el('network').value==='private'?'Recipients need Tailscale access to this computer.':
-  'Pinggy relays the live dashboard. Your saved recordings stay private.'
-}
-el('network').onchange=el('access').onchange=accessWarning
-let shareTimer, shareSerial=0
-async function share(action){
- const id=++shareSerial
- clearTimeout(shareTimer)
- el('createLink').disabled=true
- try{
-  const res=await fetch('/'+action,{method:'POST',headers:{'X-Key':key,'X-Access':el('access').value,'X-Network':el('network').value}})
-  if(!res.ok)throw Error()
-  const s=await res.json()
-  if(id!==shareSerial)return
-  const running=s.remaining!=null
-  el('networkRow').hidden=el('permission').hidden=el('createLink').hidden=running
-  el('revoke').hidden=!running
-  el('copySeparate').hidden=!s.url||s.private
-  el('invite').hidden=el('copyLink').hidden=!s.url
-  if(el('invite').value!==(s.url||'')){
-   el('invite').value=s.url||''
-   el('copyLink').textContent='Copy guest link'
-   el('copySeparate').textContent='Copy address and separate code'
-  }
-  if(running){
-   el('access').value=s.control?'control':'view'
-   el('network').value=s.private?'private':'public'
-  }
-  accessWarning()
-  el('shareStatus').textContent=(s.message||'')+(running?' · '+(s.control?'Drive':'Watch only')+' · '+Math.ceil(s.remaining/60)+' min left':'')
-  if(running&&el('sharing').open)shareTimer=setTimeout(()=>share('sharing'),s.url?5000:1100)
- }catch{el('shareStatus').textContent='Could not update sharing. Reopen this panel to check access.'}
- finally{el('createLink').disabled=false}
-}
-el('sharing').ontoggle=()=>{if(el('sharing').open)share('sharing')}
-el('createLink').onclick=()=>share('share')
-el('revoke').onclick=()=>share('revoke')
-el('copySeparate').onclick=async()=>{
- const [address,code]=el('invite').value.split('#')
- const message=['Open in Chrome, Edge or Safari',address,'Select Enter site, then enter this APEX guest code',code].join('\n')
- try{await navigator.clipboard.writeText(message);el('copySeparate').textContent='Address and code copied'}
- catch{el('shareStatus').textContent=message}
-}
-el('copyLink').onclick=async()=>{
- try{await navigator.clipboard.writeText(el('invite').value);el('copyLink').textContent='Copied'}
- catch{el('invite').select();el('copyLink').textContent='Select and copy the link above'}
-}
 function options(){
- const data={algorithm:el('algorithm').value,layout:el('layout').value,tuned:el("algorithm").value!=="dashes"&&!real&&el('tuned').checked}
+ const data={algorithm:el('algorithm').value,layout:el('layout').value,tuned:!real&&el('tuned').checked}
  for(const input of document.querySelectorAll('#params input'))if(input.value)data[input.id]=Number(input.value)
  return data
 }
@@ -291,13 +112,6 @@ async function historyList(){
     setTimeout(()=>URL.revokeObjectURL(a.href),60000)
    }
    box.append(b)
-   const review=r.summary.review
-   if(review){
-    const note=document.createElement('p')
-    const weak=review.weakest_s==null?'':' Weakest view at '+review.weakest_s+' s.'
-    note.textContent=review.advice+weak+' Estimated edge on '+review.inferred_frames+' of '+review.frames+' frames. Memory brakes '+(r.summary.memory_brakes||0)+'.'
-    box.append(note)
-   }
   }
  }catch{box.textContent='Results unavailable'}
 }
@@ -305,91 +119,31 @@ el('history').ontoggle=()=>{if(el('history').open)historyList()}
 async function request(action,keepalive=false){
  const response=await fetch('/'+action,{method:'POST',keepalive,
  headers:{'X-Key':key,'X-Options':action==='start'?JSON.stringify(options()):'{}','X-Owner':owner,'X-Limit':el('limit').value},
- signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(remote&&action==='state'?6500:1500):undefined})
- if(remote&&response.status===403){
-  el('recover').hidden=false
-  throw Error('Access code missing or invalid. Paste the full guest link below.')
- }
- if(remote&&response.headers.get('content-type')?.includes('text/html'))throw Error('Open the link in Chrome or Safari and select Enter site. Pinggy needs cookies for this page.')
+ signal:AbortSignal.timeout(1500)})
  if(!response.ok) throw Error(response.status===403?'Open the complete link printed on the laptop.':'Command rejected. Check the laptop.')
  return response.json()
 }
-let testing=false,toolBusy=false
-async function cameraTool(action){
- if(toolBusy)return
- toolBusy=true
- el('start').disabled=true
- el('toolMessage').textContent='Processing...'
- try{
-  const values={}
-  for(const name of ['square','x','z','first','road','left_mm','right_mm','body_mm','length_mm','slow_mm_s','fast_mm_s','lag_ms','trim'])values[name]=el(name).value
-  const response=await fetch('/'+action,{method:'POST',headers:{'X-Key':key,'X-Calibration':JSON.stringify(values)}})
-  if(!response.ok)throw Error('Camera tools require the local owner dashboard.')
-  const data=await response.json()
-  el('toolMessage').textContent=data.error||(action==='save-calibration'?'Calibration applied. Check the projection before driving.':'')
-  await update('state')
- }catch(e){el('toolMessage').textContent=e.message}
- finally{toolBusy=false}
-}
-el('testToggle').onclick=()=>cameraTool(testing?'exit-test':'test')
-el('printPattern').onclick=()=>window.print()
-el('capture').onclick=()=>cameraTool('capture')
-el('resetCal').onclick=()=>cameraTool('reset-calibration')
-el('saveMotion').onclick=()=>cameraTool('motion')
-el('clearMotion').onclick=()=>cameraTool('clear-motion')
-el('saveCal').onclick=()=>cameraTool('save-calibration')
 function render(s){
- el('recover').hidden=true
  real=s.mode==='Physical car'
  if(initial&&!real)el('limit').add(new Option('Live preview','live'),0)
- if(initial&&real)el('limit').add(new Option('Continuous','continuous'),0)
+ if(initial&&real){
+  el('limit').add(new Option('Continuous','continuous'),0)
+  el('algorithm').add(new Option('Visual steering (experimental)','visual'))
+ }
  const timed=real&&s.laps==null&&s.limit!=null
- if(active&&!s.active&&el('history').open)historyList()
+ if(active&&!s.active){el('enable').checked=false;if(el('history').open)historyList()}
  active=s.active
- guest=!!s.guest
- readOnly=guest&&!s.control
- testing=!!s.testing
- el('cameraTools').hidden=!real||!s.canShare||active
- el('testToggle').textContent=testing?'Exit motor-free test':'Test without motors'
- el('motionPanel').hidden=el('calibrate').hidden=!testing
- el('motionState').textContent=s.motionProfile?'Measured profile saved locally. Check steering before driving.':'Using default motion estimates.'
- el('clearMotion').hidden=!s.motionProfile
- el('floorFields').hidden=s.poses!==10||s.rms!=null
- el('steps').textContent=s.rms!=null?'Camera fit error '+s.rms+' pixels. Review before applying.':
-  s.poses===10?'Capture the floor board.':'Pose '+(s.poses+1)+' of 10. Move and tilt the board between captures.'
- el('capture').hidden=s.rms!=null
- el('capture').textContent=s.poses===10?'Calculate projection':'Capture pose'
- el('saveCal').hidden=s.rms==null
- el('overhead').hidden=!s.image||!(active||real)
- el('bird').hidden=!s.bird
- if(s.bird)el('bird').src='data:image/jpeg;base64,'+s.bird
- el('centerDistance').hidden=real||s.centerDistance==null
- el('centerDistance').textContent=s.centerDistance+' cm from center'
- el('prediction').textContent=s.prediction||'Scanning'
- el('guidance').textContent=s.guidance||''
- el('suggested').textContent=testing?'Proposed steering '+s.suggestedWheel+'% / speed '+s.suggestedSpeed+'%':''
- el('sharing').hidden=!s.canShare
- el('history').hidden=el('settings').hidden=guest
- el('start').parentElement.hidden=readOnly
- if(initial&&!real)el('access').value='control'
+ ready=!!s.alignment_ready
+ el('snapshot').hidden=!real
+ el('snapshot').disabled=active||!s.image
  el('setup').disabled=active||busy
- if(active&&s.algorithm)el('algorithm').value=s.algorithm
- const dashes=el('algorithm').value==='dashes'
- el('course').hidden=real
- el('opt').hidden=real||dashes
- el('ink').hidden=active?!dashes:!real
- const tracking=!!s.image&&!!s.confidence&&(active||real)
- el('scan').classList.toggle('good',tracking&&!s.inferred)
- el('status').textContent=!s.image?'No camera signal':!active&&!real?'Simulation ready':
-   !tracking?'Scanning for markings':s.inferred?'Partial road view':active?'Tracking road':'Road in view'
- el('score').textContent=tracking?s.confidence+'% confidence':''
-
- el('live').textContent=s.fps?s.fps+' fps · '+s.latency+' ms processing · '+s.confidence+'% confidence':''
+ el('course').hidden=el('opt').hidden=real
+ el('live').textContent=s.fps?s.fps+' fps · '+s.latency+' ms processing · '+s.confidence+'% confidence':
+  real&&s.image?(s.confidence??0)+'% road confidence'+(s.lateral_scale&&s.lateral_scale!==1?' · provisional width normalized':''):''
  el('link').textContent='● Connected'
  el('link').className='online'
- el('mode').textContent=s.mode+(guest?(readOnly?' · Watch only':' · Guest driver'):'')
- const ready=real&&!!s.image&&(!dashes||s.scanReady)
- el('phase').textContent=testing?'Test mode - motors locked':ready?'Ready to drive':real&&active?(s.phase==='Starting'?'Checking camera':dashes?'Following road':'Driving'):s.phase
+ el('mode').textContent=s.mode
+ el('phase').textContent=s.estop?(s.stop_pending?'Emergency stop requested':'Emergency stop latched'):s.phase
  el('empty').hidden=!!s.image
  el('feed').hidden=!s.image
  if(s.image)el('feed').src='data:image/jpeg;base64,'+s.image
@@ -403,21 +157,21 @@ function render(s){
  el('turn').value=s.wheel
  el('speed').textContent=s.speed+'%'
  el('power').value=s.speed
- if(initial||active)el('limit').value=active?(s.limit??(real?'continuous':'live')):(real?'continuous':'live')
+ const autoplay=initial&&!real&&!active&&s.image&&!document.hidden
+ if(initial||active)el('limit').value=autoplay?'live':(s.limit??(real?'1':'live'))
  initial=false
  el('limit').disabled=active||busy
- el('start').disabled=testing||toolBusy||readOnly||active||busy||!s.image||(real&&!ready)
- const continuous=['continuous','live'].includes(el('limit').value)
- el('start').textContent=active?(real?'Driving':'Simulating'):!continuous?
-   (real?'Drive ':'Simulate ')+el('limit').value+'s':real?(dashes?'Follow road':'Drive continuously'):'Simulate road'
- el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':'')
- el('hint').textContent=testing?'Motor commands blocked for all users. Move the car by hand to check the proposed steering.':readOnly?'Live view only. The host controls driving.':guest&&!real?'Guest simulator. Keep this tab visible while driving.':!real?'Simulation only. Choose a track in Driving settings.':
-  active?'Keep this tab visible. Press Emergency stop or Esc to stop.':
-  !ready?'Place the car on a clear, marked track with both edges in view.':
-  continuous?'Starts the real car immediately and continues across laps. Keep this tab visible and stay nearby.':
-  'Starts the real car immediately for the selected duration.'
+ if(s.estop)el('enable').checked=false
+ el('stopStatus').hidden=!s.stop_status
+ el('stopStatus').textContent=s.stop_status||''
+ el('resetStop').hidden=!real||!s.estop
+ el('resetStop').disabled=active||busy||s.stop_pending||s.stop_failed
+ el('start').disabled=active||busy||!!s.estop||!s.image||!el('enable').checked||(real&&!ready)
+ el('start').textContent=real?(el('limit').value==='continuous'?'Drive continuously':'Start car'):(el('limit').value==='live'?'Start simulation':'Start race')
+ el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':real&&!active&&!ready?'Not ready: '+(s.alignment_reason||'waiting for road').replaceAll('_',' '):'')
+ el('hint').textContent=real?'Use a clear, marked RC track. Keep this tab visible and stay near the car. Emergency stop ends the run.':'Simulation only. Stop to change tracks or start a timed recording.'
  el('stop').textContent=real?'Emergency stop':'Stop simulation'
-
+ if(autoplay){el('enable').checked=true;command('start')}
 }
 async function update(action){
  const id=++serial
@@ -431,22 +185,12 @@ async function update(action){
   el('start').disabled=true
   el('feed').hidden=true
   el('empty').hidden=false
-  el('overhead').hidden=true
   el('phase').textContent='Signal lost'
-  el('scan').classList.remove('good')
-  el('status').textContent='Scan unavailable'
-  el('score').textContent=''
-  el('alert').textContent=(guest||remote)?(e.name==='Error'?e.message:'Connection interrupted. Retrying. If the link expired, ask the host for a new one.'):e.message+' Check the car directly.'
+  el('alert').textContent=e.message+' Check the car directly.'
+  if(action==='stop'&&real){el('stopStatus').hidden=false;el('stopStatus').textContent='Stop not confirmed. Switch off the car.'}
  }
 }
 async function poll(){
- if(remote&&!key){
-  el('recover').hidden=false
-  el('phase').textContent='Guest code needed'
-  el('alert').textContent='The link opened without its access code.'
-  el('history').hidden=el('settings').hidden=el('start').parentElement.hidden=true
-  return
- }
  if(!busy&&!document.hidden)await update('state')
  setTimeout(poll,65)
 }
@@ -456,21 +200,38 @@ async function command(action){
  await update(action)
  busy=false
 }
-el('setup').onchange=()=>{
- if(!active&&!busy){el('start').disabled=true;update('state')}
-}
 el('start').onclick=()=>{
- if(!active&&!busy&&!document.hidden&&!el('start').disabled)command('start')
+ if(!el('enable').checked||(real&&!ready))return
+ const duration=el('limit').value
+ const until=duration==='continuous'?'without a time or lap limit':'for up to '+duration+' seconds'
+ if(!real||confirm('Start the physical car '+until+'? Confirm the track is clear and keep this tab visible.'))command('start')
 }
-document.addEventListener('keydown',event=>{
- if(!readOnly&&event.key==='Escape'&&!event.repeat)command('stop')
-})
-el('stop').onclick=()=>command('stop')
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden){
-  el('start').disabled=true
-  if(!readOnly&&(active||busy))request('leave',true).catch(()=>{})
+el('stop').onclick=()=>{
+ if(real){
+  el('enable').checked=false
+  el('stopStatus').hidden=false
+  el('stopStatus').textContent='Sending emergency stop…'
  }
+ command('stop')
+}
+el('resetStop').onclick=()=>{
+ if(confirm('Confirm the car is stationary and clear of obstacles before resetting.')){
+  el('enable').checked=false
+  command('reset-stop')
+ }
+}
+el('snapshot').onclick=async()=>{
+ try{
+  const res=await fetch('/snapshot',{method:'POST',headers:{'X-Key':key}})
+  if(!res.ok)throw Error('No fresh camera image')
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(await res.blob())
+  a.download='apex-raw-'+Date.now()+'.png';a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }catch(e){el('alert').textContent=e.message}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&active)request('leave',true).catch(()=>{})
 })
 poll()
 </script>

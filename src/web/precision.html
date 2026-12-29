@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APEX · Precision</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a151e;color:#f2f6fa;font-family:Arial,sans-serif}
+main{max-width:680px;padding:18px;margin:auto}header,section{display:flex;align-items:center;justify-content:space-between;gap:9px}
+h1{font-size:19px;letter-spacing:1px;color:#68e4c9}span,small{color:#aec3d4}
+img{width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:14px;background:#122736}
+section div{flex:1;padding:14px 6px;background:#162b3a;border-radius:12px;text-align:center}
+b{display:block;font-size:clamp(22px,6vw,34px);margin-top:5px;font-variant-numeric:tabular-nums}
+button{width:100%;font:700 21px Arial;background:#ff735e;border:none;border-radius:14px;color:#200a08;padding:18px;margin:21px 0 12px}
+button:disabled{background:#718795}p{min-height:24px;line-height:1.5}small{line-height:1.6}
+</style>
+<main>
+<header><span id="mode">ממתין לחיבור</span><h1 dir="ltr">APEX / PRECISION</h1></header>
+<img id="feed" alt="תצוגת המסלול תופיע עם תחילת הריצה">
+<p id="status" role="status">ממתין לאישור מהמחשב</p>
+<section>
+<div><span>זמן בשניות</span><b id="elapsed">—</b></div>
+<div><span>היגוי</span><b dir="ltr" id="wheel">—</b></div>
+<div><span>מהירות</span><b dir="ltr" id="speed">—</b></div>
+</section>
+<button id="stop" disabled>עצירת הריצה</button>
+<small>ההיגוי ישר ב־50%. במקרה של ניתוק יש לעצור במחשב עם Q בחלון התצוגה או לכבות את המכונית.</small>
+</main>
+<script>
+const el=id=>document.getElementById(id),key=location.hash.slice(1);
+async function post(route){
+ const response=await fetch('/'+route,{method:'POST',headers:{'X-Key':key},signal:AbortSignal.timeout(2000)});
+ if(!response.ok)throw Error();return response.json()
+}
+let stopped=false;
+el('stop').onclick=async()=>{
+ stopped=true;el('stop').disabled=true;
+ try{await post('stop');el('status').textContent='הבקשה התקבלה. ודאו שהמכונית עצרה'}
+ catch{el('status').textContent='אין אישור עצירה. יש לעצור במחשב או לכבות את המכונית'}
+};
+async function poll(){
+ if(stopped)return;
+ try{
+  const d=await post('state');if(stopped)return;
+  el('mode').textContent=({simulation:'סימולציה',camera:'מצלמה בלבד',car:'מכונית אמיתית'})[d.mode];
+  el('stop').disabled=d.stopping;
+  if(d.image){
+   el('feed').src='data:image/jpeg;base64,'+d.image;
+   el('elapsed').textContent=d.seconds.toFixed(1);
+   for(const k of ['wheel','speed'])el(k).textContent=d[k]+'%';
+   el('status').textContent=d.stopping?'מתבצעת עצירה':d.state==='lost'?'הקו אבד':d.state==='holding'?'ממתין לזיהוי מחדש':d.dashes?'מספר מקפים שזוהו במצלמה — '+d.dashes:'מעקב לפי גבולות המסלול';
+  }
+ }catch{if(!stopped)el('status').textContent='אין נתונים חיים. בדקו במחשב אם הריצה הסתיימה או החיבור נותק'}
+ setTimeout(poll,180);
+}
+poll();
+</script>
+</html>

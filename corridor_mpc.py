@@ -52,3 +52,4 @@ def plan(lane, cfg, previous, dt):
             +.018*abs(SECOND[:,0]-FIRST[:,0]))/100
     best = np.argmax(np.where(feasible,score,-np.inf))
     return float(first[best,0]),(float(paths[best,-1]),float(end)),float(worst[best])
+

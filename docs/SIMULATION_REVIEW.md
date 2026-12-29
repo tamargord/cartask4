@@ -150,8 +150,7 @@ Validation will consider:
 - Motion blur.
 - Lane departure behavior.
 
-Unknown physical parameters will be calibrated
-when the RC car is available.
+The measured response and limits of the calibration are documented in [the results](FINAL_RESULTS.md).
 
 ## 9. Acceptance Criteria
 
@@ -163,13 +162,10 @@ when the RC car is available.
 - The simulation supports repeatable experiments.
 - Similarity to real FPV footage is documented.
 
-## 10. Current Status
+## 10. Final selection
 
-Technical review completed using published
-documentation.
+The Precision demonstration uses BoardSimBackend in src/simulation/board.py. It renders the poster, dashed center and solid boundaries over a tiled floor. The pink 70 × 100 cm course has two tight right hairpins and two inner left turns. The same driver can also run on white boards. LocalSimBackend remains available for simpler practice layouts.
 
-Custom simulator implementation and empirical
-validation are pending.
+The physical and simulated backends share fractional throttle scheduling over bytes 144–152. Precision sets a 0.17 s delay and asymmetric curvature limits of 7.0 and 10.4 inverse meters. The simulator rounds delay to whole frames at 25 fps. Optional glare, chroma subsampling and image noise approximate camera artifacts. Real Wi-Fi jitter, lighting, battery state and tire slip remain sources of uncertainty.
 
-No simulation performance results are claimed
-at this stage.
+The driver receives only images and capture times. Course geometry is used for rendering, timing and scoring. See [the benchmarks](FINAL_RESULTS.md) for results and limitations.

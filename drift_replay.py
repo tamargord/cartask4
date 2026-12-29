@@ -88,3 +88,4 @@ if __name__ == '__main__':
     print('Learned factor',factor)
     for path in args.test:
         replay(path,factor)
+

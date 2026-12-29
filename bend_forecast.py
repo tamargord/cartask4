@@ -64,3 +64,4 @@ if __name__ == '__main__':
         i = np.nanargmin(predicted)
         print(times[i],predicted[i],actual[i])
     np.savez_compressed(args.training/'bend_samples.npz', features=bank, labels=labels)
+

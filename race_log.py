@@ -16,17 +16,19 @@ def draw(frame, cmd, ground, elapsed, laps, latency, fps, *, labels=True):
         pts = ground.project(coords)
         if np.isfinite(pts).all():
             cv2.polylines(img,[np.clip(pts,-10000,10000).astype(np.int32)],False,color,thickness,cv2.LINE_AA)
-    scan = getattr(cmd,'scan',None)
-    if scan is not None:
-        for point in scan[::max(1,len(scan)//450)]:
-            cv2.circle(img,tuple(point),2,(255,230,50),-1)
     lane = cmd.lane
     if lane:
         line(lane.left,(255,100,20))
         line(lane.right,(45,220,45))
         line(lane.center,(0,245,255))
-    if cmd.target:
-        k = cmd.curvature if cmd.steering_curvature is None else cmd.steering_curvature
+    if cmd.visual_path:
+        pts=np.asarray(cmd.visual_path)*[w,h]
+        if np.isfinite(pts).all():
+            pts=np.clip(pts,-10000,10000).astype(np.int32)
+            cv2.polylines(img,[pts],False,(245,155,245),3,cv2.LINE_AA)
+            cv2.circle(img,tuple(pts[-1]),7,(0,0,255),-1,cv2.LINE_AA)
+    elif cmd.target:
+        k = cmd.curvature
         s = np.linspace(ground.first*.8,ground.z[-1]*1.1,60)
         if abs(k)>.0001:
             s = s[abs(k*s)<1.45]
@@ -52,13 +54,28 @@ def draw(frame, cmd, ground, elapsed, laps, latency, fps, *, labels=True):
     return img
 
 
+def draw_unverified_guide(frame):
+    """Show a possible dashed guide for diagnosis only, never for arming."""
+    from overlay import ANALYSIS_WIDTH, find_dashes, trace_center
+    height,dashes = find_dashes(frame)
+    path = trace_center(dashes,height,[])
+    if not path:
+        return frame.copy(),False
+    h,w = frame.shape[:2]
+    pts = np.asarray(path)*[w/ANALYSIS_WIDTH,h/height]
+    img = frame.copy()
+    cv2.polylines(img,[pts.astype(np.int32)],False,(0,210,255),3,cv2.LINE_AA)
+    cv2.putText(img,'GUIDE ONLY - ROAD NOT VERIFIED',(10,30),
+                cv2.FONT_HERSHEY_SIMPLEX,.7,(0,210,255),2,cv2.LINE_AA)
+    return img,True
+
+
 class Recording:
     def __init__(self, config, display=None, root='output/races'):
         self.folder = Path(root)/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         self.folder.mkdir(parents=True)
         (self.folder/'config.json').write_text(json.dumps(config,indent=2))
         self.display = display
-        self.review = DriveReview() if config.get("controller",{}).get("algorithm")=="dashes" else None
         self.queue = Queue(48)
         self.error = None
         self.count = 0
@@ -114,8 +131,6 @@ class Recording:
                     videos[0].write(frame)
                     videos[1].write(annotated)
                     lane = cmd.lane
-                    if self.review and (lane is not None or not cmd.speed):
-                        self.review.observe(cmd,t,age)
                     out.writerow([t,self.count-start,cmd.wheel,cmd.speed,stamp,*(packet or (None,None)),
                                   lane.confidence if lane else 0,lane.clearance if lane else None,
                                   latency*1000,age*1000 if age is not None else None,laps,
@@ -139,46 +154,7 @@ class Recording:
             except Full:
                 continue
         self.thread.join()
-        if self.review:
-            result['review'] = self.review.report()
         result.update(frames=self.count,recording_error=str(self.error) if self.error else None)
         (self.folder/'summary.json').write_text(json.dumps(result,indent=2))
         if self.error:
             raise RuntimeError(str(self.error))
-
-
-class DriveReview:
-    def __init__(self):
-        self.count = self.inferred = self.hard_left = self.hard_right = 0
-        self.slowest = 0.
-        self.weakest = None
-        self.stop = ''
-
-    def observe(self,cmd,t,age):
-        if age is not None:
-            self.slowest = max(self.slowest,age)
-        if not cmd.speed:
-            self.stop = cmd.guidance
-            return
-        self.count += 1
-        self.inferred += int(cmd.lane.inferred)
-        self.hard_left += int(cmd.curvature < -1.35)
-        self.hard_right += int(cmd.curvature > 1.35)
-        if self.weakest is None or cmd.lane.confidence < self.weakest[0]:
-            self.weakest = (float(cmd.lane.confidence),round(t,2))
-
-    def report(self):
-        if self.stop=='Frozen camera' or self.slowest>.15:
-            note = 'Check the video stream and capture delay before adjusting steering.'
-        elif self.stop=='No clear trajectory':
-            note = 'Compare the measured turning radii with available road width.'
-        elif self.stop or self.inferred>.25*self.count:
-            note = 'Review edge visibility and camera calibration near the weakest frame.'
-        elif self.count:
-            note = 'Compare lap times and steering on the same course before changing speed.'
-        else:
-            note = 'No driving frames to evaluate.'
-        return dict(frames=self.count,inferred_frames=self.inferred,
-                    sharp_left_frames=self.hard_left,sharp_right_frames=self.hard_right,
-                    peak_dispatch_ms=round(1000*self.slowest,1),stop=self.stop,
-                    weakest_s=self.weakest[1] if self.weakest else None,advice=note)

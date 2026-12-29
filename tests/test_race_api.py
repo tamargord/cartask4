@@ -79,11 +79,17 @@ class RaceApiTests(unittest.TestCase):
                 state = post('start','continuous')
                 self.assertIsNone(state['limit'])
                 self.assertTrue(state['active'])
-                post('stop','continuous')
+                stop = post('stop','invalid-duration')
+                self.assertTrue(stop['estop'])
                 race.worker.join(3)
                 race.hardware.assert_called_once_with(None)
                 self.assertEqual(race.reason,'Stopped by operator')
                 self.assertIsNone(race.run)
+                with self.assertRaises(HTTPError) as latched:
+                    post('start','1')
+                latched.exception.close()
+                self.assertEqual(latched.exception.code,409)
+                self.assertFalse(post('reset-stop','invalid-duration')['estop'])
             finally:
                 server.shutdown()
                 thread.join()
