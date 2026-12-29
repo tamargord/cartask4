@@ -1,7 +1,7 @@
 # APEX · The Amazing Race
 
 **Introduction to Software Engineering · Ariel University · Exercise 4**
-Avigail Keinan and Tamar
+Avigail Keinan and Tamar Gordon
 
 **[Watch the full APEX track run (1:03, MP4)](./apex-demo.mp4?raw=true)**
 
