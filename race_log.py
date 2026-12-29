@@ -21,7 +21,13 @@ def draw(frame, cmd, ground, elapsed, laps, latency, fps, *, labels=True):
         line(lane.left,(255,100,20))
         line(lane.right,(45,220,45))
         line(lane.center,(0,245,255))
-    if cmd.target:
+    if cmd.visual_path:
+        pts=np.asarray(cmd.visual_path)*[w,h]
+        if np.isfinite(pts).all():
+            pts=np.clip(pts,-10000,10000).astype(np.int32)
+            cv2.polylines(img,[pts],False,(245,155,245),3,cv2.LINE_AA)
+            cv2.circle(img,tuple(pts[-1]),7,(0,0,255),-1,cv2.LINE_AA)
+    elif cmd.target:
         k = cmd.curvature
         s = np.linspace(ground.first*.8,ground.z[-1]*1.1,60)
         if abs(k)>.0001:
@@ -46,6 +52,22 @@ def draw(frame, cmd, ground, elapsed, laps, latency, fps, *, labels=True):
         for color,size in [((0,0,0),4),((255,255,255),1)]:
             cv2.putText(img,label,pos,cv2.FONT_HERSHEY_SIMPLEX,.52*w/640,color,size,cv2.LINE_AA)
     return img
+
+
+def draw_unverified_guide(frame):
+    """Show a possible dashed guide for diagnosis only, never for arming."""
+    from overlay import ANALYSIS_WIDTH, find_dashes, trace_center
+    height,dashes = find_dashes(frame)
+    path = trace_center(dashes,height,[])
+    if not path:
+        return frame.copy(),False
+    h,w = frame.shape[:2]
+    pts = np.asarray(path)*[w/ANALYSIS_WIDTH,h/height]
+    img = frame.copy()
+    cv2.polylines(img,[pts.astype(np.int32)],False,(0,210,255),3,cv2.LINE_AA)
+    cv2.putText(img,'GUIDE ONLY - ROAD NOT VERIFIED',(10,30),
+                cv2.FONT_HERSHEY_SIMPLEX,.7,(0,210,255),2,cv2.LINE_AA)
+    return img,True
 
 
 class Recording:

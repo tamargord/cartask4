@@ -4,13 +4,27 @@
 
 Extract the project and double-click **Start Live Simulator.cmd** on Windows with Python 3.14. First launch needs internet for setup. The simulated car starts driving when the dashboard opens. Blue and green show the detected edges, yellow marks the center and pink shows the steering path. The preview runs without recording while the tab stays visible. Stop to choose a different track, enable driving and click Start simulation.
 
+## Experimental visual steering
+
+[Visual steering and stationary preflight](docs/VISUAL_STEERING.md)
+describes the optional physical-only image-space controller. Confirm the
+steering response with the neutral-throttle check before a moving trial.
+The existing pursuit controller remains the default.
+
+## Physical corner replay and emergency stop
+
+See [physical corner replay and safety checks](docs/REAL_TURN_REPLAY.md)
+for the recorded corner failure, the offline replay command, and the next
+supervised hardware acceptance tests. Emergency stop latches until reset;
+a UDP stop request is not acknowledgement from the physical motor.
+
 ## Drive the RC car on Windows
 
 [Download the continuous-drive ZIP](https://github.com/tamargord/cartask4/archive/refs/heads/continuous-drive.zip) and extract all files. Use Python 3.14 and save the car's Wi-Fi profile (WL_FPV_CAR_98889910) in Windows first. Stay online for the first launch so setup can install camera packages.
 
 ### Web dashboard
 
-Double-click **Start APEX Car.cmd**. Wait for the live camera view, check **Enable autonomous driving**, then click **Drive continuously** and confirm. Keep the tab visible. Click **Emergency stop** to end the run. Use only one controller at a time.
+Double-click **Start APEX Car.cmd**, or on macOS run `python -m src.web --car --open-browser` inside the project environment after joining the car's Wi-Fi. Place the car centered over the marked course middle on a clear straight. Wait for **Ready to drive**, verify that blue/green trace the outer edges and yellow traces the center marking, enable autonomous driving, and select the default **1 sec** test. Confirm only when the track and physical stop switch are accessible. Keep the tab visible. Use **Emergency stop** if necessary. Progress to longer timed runs only after supervised straight and bend checks. **Save raw camera image** is available without driving when recognition fails. See [physical preflight and calibration](docs/PHYSICAL_PREFLIGHT.md). Use only one controller at a time.
 
 ### Terminal preview
 

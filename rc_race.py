@@ -17,6 +17,8 @@ from race_log import Recording
 
 
 def settings(physical,method='pursuit',tuned=False,overrides=None):
+    if method=='visual' and not physical:
+        raise ValueError('Experimental visual steering requires physical paper-course mode')
     cfg = Settings(algorithm=method)
     if tuned:
         if physical:
@@ -177,6 +179,27 @@ def physical_race(frames,limit,cfg,model,record,cancel):
         frames.archive = None
 
 
+def alignment_check(cmd,cfg):
+    """Single-frame arming decision, also used in the stationary preview."""
+    lane = cmd.lane
+    if lane is None:
+        return False,'no_lane'
+    if lane.confidence < cfg.threshold:
+        return False,'low_confidence'
+    if lane.clearance <= 0:
+        return False,'no_clearance'
+    if lane.inferred:
+        return False,'inferred_lane'
+    if cmd.speed <= 0:
+        return False,'zero_speed'
+    span = lane.right[0,0]-lane.left[0,0]
+    inward = (cmd.wheel-(50+cfg.trim))*lane.error>0
+    aligned = abs(lane.error)<.23*cfg.width or (
+        inward and lane.confidence>=.78 and lane.clearance>.055
+        and abs(lane.error)<.28*span)
+    return bool(aligned),'aligned' if aligned else 'position_not_aligned'
+
+
 def follow(frames,limit,cfg,model,record,cancel):
     continuous = limit is None
     if continuous:
@@ -194,6 +217,8 @@ def follow(frames,limit,cfg,model,record,cancel):
     delays,errors,wheels,clearances = (deque(maxlen=5000) for _ in range(4))
     updates = 0
     status = 'Stopped'
+    alignment_counts = {}
+    alignment_sample = {}
     last_cmd = Command()
     held = 0
     source_stamps = deque(maxlen=26)
@@ -208,6 +233,10 @@ def follow(frames,limit,cfg,model,record,cancel):
                 break
             if start is None and now-startup>8:
                 status = 'Alignment failed'
+                print("ALIGNMENT DIAGNOSTICS:", json.dumps({
+                    "counts": alignment_counts,
+                    "last_sample": alignment_sample
+                }), flush=True)
                 break
             latest = frames.latest
             if latest is None or now-latest[0]>cfg.timeout:
@@ -226,13 +255,17 @@ def follow(frames,limit,cfg,model,record,cancel):
             cmd = pilot.update(frame,stamp,now-stamp)
             if start is None:
                 lane = cmd.lane
-                aligned_view = False
-                if cmd.speed and not lane.inferred:
-                    span = lane.right[0,0]-lane.left[0,0]
-                    inward = (cmd.wheel-50)*lane.error>0
-                    aligned_view = abs(lane.error)<.23*cfg.width or (
-                        inward and lane.confidence>=.78 and lane.clearance>.055
-                        and abs(lane.error)<.28*span)
+                aligned_view,reason = alignment_check(cmd,cfg)
+                alignment_counts[reason] = alignment_counts.get(reason, 0) + 1
+                alignment_sample = {
+                    'reason': reason,
+                    'speed': float(cmd.speed),
+                    'wheel': float(cmd.wheel),
+                    'confidence': float(lane.confidence) if lane else None,
+                    'clearance': float(lane.clearance) if lane else None,
+                    'error': float(lane.error) if lane else None
+                }
+
                 if aligned_view:
                     if aligned is None:
                         aligned = stamp
@@ -284,6 +317,20 @@ def follow(frames,limit,cfg,model,record,cancel):
             if not continuous and laps and laps >= 1:
                 status = 'Lap completed'
                 break
+    if hasattr(record,'folder'):
+        # Store actual effective projection after stopping the motor.
+        effective = pilot.detector.ground.model
+        try:
+            (record.folder/'effective-camera.json').write_text(json.dumps(effective,indent=2))
+        except (OSError,TypeError) as exc:
+            print('Could not save effective camera model:',exc,flush=True)
+    if status == 'Alignment failed' and previous is not None and hasattr(record,'folder'):
+        # Keep a reproducible raw input even when the race never starts.
+        try:
+            if not cv2.imwrite(str(record.folder/'alignment-failed.png'), previous[1]):
+                print('Could not save alignment frame', flush=True)
+        except (OSError,cv2.error) as exc:
+            print('Could not save alignment frame:', exc, flush=True)
     return dict(status=status,laps=laps,lap_times=gate.times,seconds=elapsed if delays else 0.,
                 mean_lap_s=float(np.mean(gate.times)) if gate.times else None,
                 mean_decode_to_dispatch_ms=1000*float(np.mean(delays)) if delays else None,
@@ -331,7 +378,7 @@ if __name__=='__main__':
     duration = p.add_mutually_exclusive_group()
     duration.add_argument('--seconds',type=float,default=5)
     duration.add_argument('--continuous',action='store_true',help='Keep driving across laps until stopped or a fault occurs')
-    p.add_argument('--algorithm',choices=['pursuit','pd','mpc'],default='pursuit')
+    p.add_argument('--algorithm',choices=['pursuit','pd','mpc','visual'],default='pursuit')
     p.add_argument('--layout',choices=['practice','compact','paper','paper-dec25'],default='practice')
     p.add_argument('--tuned',action='store_true')
     p.add_argument('--config',type=Path)

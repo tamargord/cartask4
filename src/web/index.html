@@ -29,7 +29,7 @@ p{color:#bdc7ca;line-height:1.45;margin:12px 0}
 footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);background:#101315;width:min(100%,640px);padding:12px 16px max(14px,env(safe-area-inset-bottom));border-top:1px solid #31373a}
 button{flex:1;min-height:56px;background:#c7fa55;color:#101315;border:0;cursor:pointer;font-size:16px}
 button:disabled{opacity:.42;cursor:default}
-#stop{background:#ff645e}footer{z-index:3}#alert{color:#ffb277;overflow-wrap:anywhere}
+#stop{background:#ff645e}#stopStatus{color:#ffb277;font-weight:650}#resetStop{display:block;width:100%;margin:8px 0;background:#262c31;color:#fff}footer{z-index:3}#alert{color:#ffb277;overflow-wrap:anywhere}
 @media(min-width:900px){
  main{max-width:1320px;padding:32px;display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,32%);column-gap:32px}
  header,#mode,h1{grid-column:1/-1}
@@ -57,7 +57,7 @@ figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:bloc
 <main>
 <header><strong>APEX</strong><span id="link">Connecting</span></header>
 <div id="mode">Race control</div><h1 id="phase">Waiting for feed</h1>
-<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"><figcaption><span style="--ink:#1464ff">Left edge</span><span style="--ink:#2ddc2d">Right edge</span><span style="--ink:#fff500">Road center</span><span style="--ink:#f59bf5">Steering path</span></figcaption></figure>
+<figure><span id="empty">No video signal</span><img id="feed" hidden alt="Front camera with driving overlay"><figcaption><span style="--ink:#1464ff">Left edge</span><span style="--ink:#2ddc2d">Right edge</span><span style="--ink:#fff500">Road center</span><span style="--ink:#f59bf5">Steering guide</span></figcaption></figure>
 <aside>
 <section><div><small>Race time</small><b id="time">00:00.0</b></div><div><small id="metric">Laps</small><b id="laps">—</b></div></section>
 <progress id="progress" value="0" max="60"></progress>
@@ -74,7 +74,7 @@ figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:bloc
 <details><summary>Controller settings</summary><p>Blank fields use the selected preset.</p><div id="params"></div></details>
 <label>Race duration<select id="limit"><option value="1">1 sec</option><option value="5">5 sec</option><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></label>
 </fieldset>
-<p id="alert" role="alert"></p><p id="hint"></p>
+<p id="alert" role="alert"></p><p id="stopStatus" role="status" hidden></p><button id="resetStop" hidden>Reset emergency stop</button><button id="snapshot" hidden>Save raw camera image</button><p id="hint"></p>
 <footer><button id="start" disabled>Start race</button><button id="stop">Emergency stop</button></footer>
 <details id="history"><summary>Race results and downloads</summary><div id="results"></div></details>
 </aside>
@@ -83,7 +83,7 @@ figure{overflow:visible;margin-bottom:54px}#feed{border-radius:16px;display:bloc
 const el=id=>document.getElementById(id)
 const key=location.hash.slice(1)
 const owner=crypto.getRandomValues(new Uint32Array(4)).join('-')
-let initial=true, real=false, busy=false, active=false, serial=0
+let initial=true, real=false, busy=false, active=false, serial=0, ready=false
 for(const [id,title] of Object.entries({near:'Short lookahead (m)',far:'Long lookahead (m)',top:'Max speed (%)',corner:'Turn speed (%)',smoothing:'Steering smoothing',rate:'Steering rate (%/s)',gain:'Steering gain',threshold:'Confidence floor',kp:'PD proportional',kd:'PD derivative'})){
  const label=document.createElement('label'),input=document.createElement('input')
  label.textContent=title
@@ -126,17 +126,24 @@ async function request(action,keepalive=false){
 function render(s){
  real=s.mode==='Physical car'
  if(initial&&!real)el('limit').add(new Option('Live preview','live'),0)
- if(initial&&real)el('limit').add(new Option('Continuous','continuous'),0)
+ if(initial&&real){
+  el('limit').add(new Option('Continuous','continuous'),0)
+  el('algorithm').add(new Option('Visual steering (experimental)','visual'))
+ }
  const timed=real&&s.laps==null&&s.limit!=null
  if(active&&!s.active){el('enable').checked=false;if(el('history').open)historyList()}
  active=s.active
+ ready=!!s.alignment_ready
+ el('snapshot').hidden=!real
+ el('snapshot').disabled=active||!s.image
  el('setup').disabled=active||busy
  el('course').hidden=el('opt').hidden=real
- el('live').textContent=s.fps?s.fps+' fps · '+s.latency+' ms processing · '+s.confidence+'% confidence':''
+ el('live').textContent=s.fps?s.fps+' fps · '+s.latency+' ms processing · '+s.confidence+'% confidence':
+  real&&s.image?(s.confidence??0)+'% road confidence'+(s.lateral_scale&&s.lateral_scale!==1?' · provisional width normalized':''):''
  el('link').textContent='● Connected'
  el('link').className='online'
  el('mode').textContent=s.mode
- el('phase').textContent=s.phase
+ el('phase').textContent=s.estop?(s.stop_pending?'Emergency stop requested':'Emergency stop latched'):s.phase
  el('empty').hidden=!!s.image
  el('feed').hidden=!s.image
  if(s.image)el('feed').src='data:image/jpeg;base64,'+s.image
@@ -151,12 +158,17 @@ function render(s){
  el('speed').textContent=s.speed+'%'
  el('power').value=s.speed
  const autoplay=initial&&!real&&!active&&s.image&&!document.hidden
- if(initial||active)el('limit').value=autoplay?'live':(s.limit??(real?'continuous':'live'))
+ if(initial||active)el('limit').value=autoplay?'live':(s.limit??(real?'1':'live'))
  initial=false
  el('limit').disabled=active||busy
- el('start').disabled=active||busy||!s.image||!el('enable').checked
+ if(s.estop)el('enable').checked=false
+ el('stopStatus').hidden=!s.stop_status
+ el('stopStatus').textContent=s.stop_status||''
+ el('resetStop').hidden=!real||!s.estop
+ el('resetStop').disabled=active||busy||s.stop_pending||s.stop_failed
+ el('start').disabled=active||busy||!!s.estop||!s.image||!el('enable').checked||(real&&!ready)
  el('start').textContent=real?(el('limit').value==='continuous'?'Drive continuously':'Start car'):(el('limit').value==='live'?'Start simulation':'Start race')
- el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':'')
+ el('alert').textContent=s.reason||(!s.image?'Check the camera connection.':real&&!active&&!ready?'Not ready: '+(s.alignment_reason||'waiting for road').replaceAll('_',' '):'')
  el('hint').textContent=real?'Use a clear, marked RC track. Keep this tab visible and stay near the car. Emergency stop ends the run.':'Simulation only. Stop to change tracks or start a timed recording.'
  el('stop').textContent=real?'Emergency stop':'Stop simulation'
  if(autoplay){el('enable').checked=true;command('start')}
@@ -175,6 +187,7 @@ async function update(action){
   el('empty').hidden=false
   el('phase').textContent='Signal lost'
   el('alert').textContent=e.message+' Check the car directly.'
+  if(action==='stop'&&real){el('stopStatus').hidden=false;el('stopStatus').textContent='Stop not confirmed. Switch off the car.'}
  }
 }
 async function poll(){
@@ -188,12 +201,35 @@ async function command(action){
  busy=false
 }
 el('start').onclick=()=>{
- if(!el('enable').checked)return
+ if(!el('enable').checked||(real&&!ready))return
  const duration=el('limit').value
  const until=duration==='continuous'?'without a time or lap limit':'for up to '+duration+' seconds'
  if(!real||confirm('Start the physical car '+until+'? Confirm the track is clear and keep this tab visible.'))command('start')
 }
-el('stop').onclick=()=>command('stop')
+el('stop').onclick=()=>{
+ if(real){
+  el('enable').checked=false
+  el('stopStatus').hidden=false
+  el('stopStatus').textContent='Sending emergency stop…'
+ }
+ command('stop')
+}
+el('resetStop').onclick=()=>{
+ if(confirm('Confirm the car is stationary and clear of obstacles before resetting.')){
+  el('enable').checked=false
+  command('reset-stop')
+ }
+}
+el('snapshot').onclick=async()=>{
+ try{
+  const res=await fetch('/snapshot',{method:'POST',headers:{'X-Key':key}})
+  if(!res.ok)throw Error('No fresh camera image')
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(await res.blob())
+  a.download='apex-raw-'+Date.now()+'.png';a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }catch(e){el('alert').textContent=e.message}
+}
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden&&active)request('leave',true).catch(()=>{})
 })

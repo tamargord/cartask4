@@ -39,7 +39,7 @@ class Settings:
     radio_delay: float = .04
 
     def validate(self):
-        if self.algorithm not in ('pursuit', 'pd', 'mpc') or not all(
+        if self.algorithm not in ('pursuit', 'pd', 'mpc', 'visual') or not all(
                 isfinite(v) for k,v in asdict(self).items() if k != 'algorithm'):
             raise ValueError('Invalid controller')
         if not (0 < self.near < self.far <= 4 and 0 < self.corner <= self.top <= 100
@@ -166,6 +166,141 @@ class Lane:
     inferred: bool
 
 
+def paper_pair_conflict(fit, observed, width):
+    """Reject a fitted border that is actually the dashed interior guide.
+
+    A wider second view must show a continuing third stripe outside the
+    proposed pair, and the supposed border must lie between the other
+    two. Isolated ink is not sufficient evidence.
+    """
+    support = [[], []]
+    interior = 0
+    for i, row in enumerate(observed[:len(fit)]):
+        a, b = fit[i]
+        gap = b-a
+        if gap <= 0:
+            continue
+        tol = min(.065, .14*gap)
+        if not any(abs(x-a)<tol for x in row) or not any(abs(x-b)<tol for x in row):
+            continue
+        if any(a+.24*gap < x < b-.24*gap for x in row):
+            interior += 1
+            continue
+        for side in (0, 1):
+            outer = [x for x in row if
+                     .55*gap < (a-x if side==0 else x-b) < 1.85*gap
+                     and (a-x if side==0 else x-b) > .25*width]
+            if len(outer)==1:
+                support[side].append((i, outer[0]))
+    if interior >= 3:
+        return False
+    for observations in support:
+        # Require four consistent observations; gaps in a dash are allowed.
+        for j in range(len(observations)-3):
+            block = observations[j:j+4]
+            if (block[-1][0]-block[0][0] <= 7 and
+                    all(abs(b[1]-a[1]) <= .12*(b[0]-a[0])
+                        for a,b in zip(block,block[1:]))):
+                return True
+    return False
+
+
+def cold_border_dropout(fit, observed):
+    """At cold start, don't accept an interrupted guide as a solid edge.
+
+    Two actual borders can be accepted without a visible dash, but a repeated
+    missing run on one side while the opposite stripe remains visible is not
+    enough to establish a new boundary pair.
+    """
+    missing = [0,0]
+    longest = [0,0]
+    guides = 0
+    for i,row in enumerate(observed[:len(fit)]):
+        a,b = fit[i]
+        span = b-a
+        tol = min(.065,.14*span)
+        has = [any(abs(x-a)<tol for x in row),any(abs(x-b)<tol for x in row)]
+        if has[0] and has[1] and any(a+.24*span<x<b-.24*span for x in row):
+            guides += 1
+        for k in (0,1):
+            missing[k] = missing[k]+1 if not has[k] and has[1-k] else 0
+            longest[k] = max(longest[k],missing[k])
+    return guides<3 and max(longest)>=2
+
+
+def straight_width_reference(rows, nominal):
+    """Estimate lateral scale only from a straight, directly observed corridor.
+
+    Three marks identify the interior guide and two outer edges; at least four
+    near cross-sections must independently support both outer edges. Never
+    estimate scale from a two-mark pair or an edge clipped at the start.
+    Coordinates are in the provisional projection, not measured metres.
+    """
+    triples = []
+    for i,row in enumerate(rows[:15]):
+        if len(row)==3:
+            a,m,b = row
+        elif len(row)==4 and row[2]-row[1]<.06*nominal:
+            a,m,b = row[0],(row[1]+row[2])/2,row[3]
+        else:
+            continue
+        gap = b-a
+        if (.65*nominal<=gap<=2.5*nominal and a<0<b
+                and .25*gap<m-a<.75*gap and abs(m)<.30*gap):
+            triples.append((i,a,m,b))
+    if len(triples)<4:
+        return None
+    q = np.asarray(triples)
+    gaps = q[:,3]-q[:,1]
+    span = float(np.median(gaps))
+    if (np.ptp(gaps)>.14*span or q[-1,0]-q[0,0]<3
+            or np.max(np.abs(np.diff(q[:,[1,3]],axis=0)) /
+                      np.diff(q[:,0])[:,None])>.055*span):
+        return None
+    # Require a straight rather than estimating scale on a tight bend.
+    fit = np.polynomial.polynomial.polyfit(q[:,0],q[:,[1,3]],1)
+    if (np.max(np.abs(fit[1]))>.035*span
+            or max(abs(fit[0].mean()),abs(q[:,2].mean()))>.25*span):
+        return None
+    near = []
+    for i,row in enumerate(rows[:7]):
+        l,r = fit[0]+i*fit[1]
+        if any(abs(x-l)<.085*span for x in row) and any(abs(x-r)<.085*span for x in row):
+            near.append(i)
+    if len(near)<4 or near[0]>2 or near[-1]<5:
+        return None
+    factor = nominal/span
+    return float(factor) if .40<=factor<=1.10 else None
+
+
+def guide_center(fit, observed):
+    """Follow supported interior markings, falling back to the paired midpoint.
+
+    Narrow, unique marks inside the verified corridor may refine the center.
+    Do not extrapolate from a single dash or use a guide outside the corridor.
+    """
+    mid = fit.mean(axis=1)
+    evidence = []
+    for i,row in enumerate(observed[:len(fit)]):
+        gap = fit[i,1]-fit[i,0]
+        candidates = [x for x in row if abs(x-mid[i])<.21*gap]
+        if len(candidates)==1:
+            evidence.append((i,candidates[0]-mid[i]))
+    if len(evidence)<3 or evidence[-1][0]-evidence[0][0]<2:
+        return mid
+    ids,shift = np.asarray(evidence).T
+    if np.max(np.abs(np.diff(shift))/np.diff(ids)) > .08:
+        return mid
+    indices = np.arange(len(mid))
+    correction = np.interp(indices,ids,shift)
+    distance = np.min(abs(indices[:,None]-ids),axis=1)
+    correction *= np.clip(1-np.maximum(distance-2,0)/5,0,1)
+    gap = fit[:,1]-fit[:,0]
+    # Bound the correction so a guide cannot override the road corridor.
+    return mid+np.clip(correction,-.15*gap,.15*gap)
+
+
+
 class Detector:
     def __init__(self, model, config):
         self.ground = Ground(model)
@@ -176,6 +311,29 @@ class Detector:
         self.previous = None
         self.paired = -1e6
         self.last = -1e6
+        self.scale_locked = False
+        self.lateral_scale = float(model.get('lateral_scale',1.))
+
+    def normalize_straight(self, frame):
+        # The supplied physical H is provisional. Normalize the horizontal
+        # scale once from verified straight-road marks. Preserve forward
+        # geometry and never re-estimate scale while following a bend.
+        model = self.ground.model
+        if (self.scale_locked or frame is None or self.start_view is None
+                or not model.get('estimated') or not model.get('paper_edges')):
+            return
+        factor = straight_width_reference(list(self.start_view.stripes(frame)),self.cfg.width)
+        if factor is None:
+            return
+        self.scale_locked = True
+        if .90<=factor<=1.10:
+            return
+        H = np.array(model['H'],float)
+        H[0] *= factor
+        self.lateral_scale = factor
+        adjusted = dict(model,H=H.tolist(),lateral_scale=factor)
+        self.ground = Ground(adjusted)
+        self.start_view = Ground(dict(adjusted,grid_half=290))
 
     def confirm_curve(self, side, sign, observed, width):
         if len(side)<11 or side[0][0]>2 or any(b[0]-a[0]>2 for a,b in zip(side,side[1:])):
@@ -194,6 +352,7 @@ class Detector:
                 and any(b-a>=2 for a,b in zip(support,support[1:])))
 
     def detect(self, frame, now):
+        self.normalize_straight(frame)
         z = self.ground.z
         recent = now-self.last <= self.cfg.memory
         old = self.previous if recent else None
@@ -435,7 +594,19 @@ class Detector:
                         and max(abs(np.diff(track+[d[0,j]])))<.055):
                     fit[:n,j] = track
                     near_edges[j] = track[0]
-        mid = fit.mean(axis=1)
+        if self.ground.model.get('paper_edges') and not inferred:
+            # Don't seed or renew history with a guide mistaken for an edge.
+            # The near grid can clip a real outside stripe for many rows.
+            wider = (list(self.start_view.stripes(frame))
+                     if self.start_view is not None and frame is not None
+                     else observed)
+            if paper_pair_conflict(fit, wider, width) or (not recent and cold_border_dropout(fit, wider)):
+                self.previous = None
+                self.last = self.paired = -1e6
+                self.width = self.cfg.width
+                return None
+        mid = (guide_center(fit,observed) if self.ground.model.get('paper_edges')
+               and not inferred else fit.mean(axis=1))
         if self.ground.model.get('paper_edges') and pairs[0]:
             # A steep inside edge can project far beyond the visible image.
             # Use the nearest measured cross-section instead of extrapolating.
@@ -453,6 +624,7 @@ class Detector:
             measured = np.median(d[:5,1]-d[:5,0])
             self.width = float(np.clip(.94*width+.06*measured,.8*self.cfg.width,1.2*self.cfg.width))
         self.previous,self.last = mid,now
+        self.scale_locked = True
         clearance = min(-fit[0,0],fit[0,1])-self.cfg.body_radius
         if self.ground.model.get('paper_edges'):
             clearance = min(clearance,min(-near_edges[0],near_edges[1])-self.cfg.body_radius)
@@ -468,6 +640,7 @@ class Command:
     speed: float = 0.
     target: tuple = None
     curvature: float = 0.
+    visual_path: tuple = ()
 
 
 def bend_preview(rows, anchor, width):
@@ -496,6 +669,72 @@ def bend_preview(rows, anchor, width):
     if min(sign*shift)<.07 or min(sign*np.diff(edges[-5:].mean(axis=1)))<.008:
         return 0.
     return float(sign*np.clip((abs(shift.mean())-.13)/.15,0,1))
+
+
+def corner_observations(rows, lane, width):
+    """Return tracked far pairs and guide samples for a verified corridor.
+
+    A tight paper corner can widen substantially in the ground projection;
+    its outer boundary may still look straight. Track both observed stripes
+    from the verified near corridor, and require the interior guide to bend
+    in the same direction as the inside stripe. This is anticipation only,
+    not a replacement for a missing lane. None means insufficient evidence.
+    """
+    if (lane is None or lane.inferred or lane.confidence < .85 or
+            len(lane.center) != 23):
+        return None
+    anchor = np.array([lane.left[-1,0],lane.right[-1,0]])
+    prior = anchor.copy()
+    pairs, guides = [], []
+    missing = 0
+    for i,row in enumerate(rows):
+        candidates = [np.array([a,b]) for j,a in enumerate(row) for b in row[j+1:]
+                      if .75*width < b-a < 2.6*width
+                      and max(abs(np.array([a,b])-prior)) < .15*(missing+1)]
+        if not candidates:
+            missing += 1
+            if missing>1:
+                break
+            continue
+        pair = min(candidates,key=lambda v:sum(abs(v-prior)))
+        if not pairs and (i>1 or max(abs(pair-anchor))>.12):
+            break
+        pairs.append((i,*pair))
+        prior,missing = pair,0
+        interior = [x for x in row if pair[0]+.18*(pair[1]-pair[0]) < x <
+                    pair[1]-.18*(pair[1]-pair[0])]
+        if len(interior)==1:
+            j,x = guides[-1] if guides else (-1,lane.center[-1,0])
+            if abs(interior[0]-x)<.12*(i-j)+.04:
+                guides.append((i,interior[0]))
+    if len(pairs)<5 or len(guides)<3:
+        return None
+    p,g = np.array(pairs),np.array(guides)
+    if (g[-1,0]-g[0,0]<3 or not np.any(np.diff(g[:,0])>=2)
+            or g[-1,0]-g[-2,0]>2):
+        return None
+    return anchor,p,g
+
+
+def witnessed_corner(rows, lane, width):
+    """Signed far-corner evidence; None means insufficient observations."""
+    evidence = corner_observations(rows,lane,width)
+    if evidence is None:
+        return None
+    anchor,p,g = evidence
+    # Two far guide samples, not a single blob, must support the turn.
+    k = np.argmin(abs(p[:,0]-g[-2,0]))
+    change = p[k,1:]-anchor
+    shift = g[-2:,1]-lane.center[-1,0]
+    scores = [0.]
+    for side,idx in ((-1,0),(1,1)):
+        inside, outside = side*change[idx],side*change[1-idx]
+        guide = min(side*shift)
+        if (inside>.22*width and guide>.065*width and outside>-.35*width
+                and inside+outside>.13*width):
+            strength = min(1.,(inside/width-.22)/.65,(guide/width-.065)/.21)
+            scores.append(side*strength)
+    return float(max(scores,key=abs))
 
 
 def bend_demand(lane):
@@ -601,27 +840,64 @@ class Pilot:
         self.bend_frames = 0
         self.preview = None
         self.preview_bias = 0.
-        if model.get('estimated') and model.get('paper_edges') and cfg.algorithm=='pursuit':
+        self.corner_bias = 0.
+        self.corner_seen = None
+        self.visual = None
+        if cfg.algorithm=='visual':
+            from visual_control import VisualSteering
+            self.visual = VisualSteering()
+        if model.get('estimated') and model.get('paper_edges') and cfg.algorithm in ('pursuit','visual'):
             self.preview = Ground(dict(model,grid_half=290))
             self.preview.z = np.linspace(self.detector.ground.z[-1],4.45,17)
 
     def update(self, frame, now, age=0.):
         c = self.cfg
         if age>=c.timeout or (self.last is not None and now-self.last>c.timeout):
-            self.preview_bias = 0.
+            self.preview_bias = self.corner_bias = 0.
+            self.corner_seen = None
             self.bend_frames = 0
             self.previous = Command()
+            self.last = None
+            self.error = 0.
+            if self.visual is not None:
+                self.visual.reset()
+
+            for detector in (self.detector, self.wide):
+                if detector is not None:
+                    detector.previous = None
+                    detector.last = -1e6
+                    detector.paired = -1e6
+                    detector.width = c.width
+
             return self.previous
         dt = .04 if self.last is None else max(.001,now-self.last)
         self.last = now
         lane = self.detector.detect(frame,now)
+        effective = self.detector.ground.model
+        if self.preview is not None and self.preview.model.get('lateral_scale',1.) != self.detector.lateral_scale:
+            self.preview = Ground(dict(effective,grid_half=290))
+            self.preview.z = np.linspace(self.detector.ground.z[-1],4.45,17)
+            self.preview_bias = self.corner_bias = 0.
+            self.corner_seen = None
+            if self.visual is not None:
+                self.visual.reset()
+        if self.wide is not None and self.wide.ground.model.get('lateral_scale',1.) != self.detector.lateral_scale:
+            self.wide = Detector(dict(effective,grid_half=290),c)
+            self.wide.scale_locked = True
         if self.wide is not None:
             lane = extend_observed_lane(lane,self.wide.detect(frame,now))
         cmd = Command(lane)
         prev,self.previous = self.previous,cmd
         if lane is None or lane.confidence<c.threshold or lane.clearance<=0:
-            self.preview_bias = 0.
+            self.preview_bias = self.corner_bias = 0.
+            self.corner_seen = None
             self.bend_frames = 0
+            if self.visual is not None:
+                self.visual.reset()
+            return cmd
+        if self.visual is not None:
+            self.visual.update(cmd,prev,self.detector.ground,self.preview,frame,c,now,dt)
+            self.corner_bias = self.visual.bend
             return cmd
         if c.algorithm=='mpc':
             from corridor_mpc import plan
@@ -705,10 +981,14 @@ class Pilot:
             gain *= 1 + lead
         else:
             self.bend_frames = 0
-        if (self.preview is not None and frame is not None and not lane.inferred
+        far_rows = (list(self.preview.stripes(frame)) if self.preview is not None
+                    and frame is not None and not lane.inferred
+                    and len(x)==len(self.detector.ground.z) and lane.confidence>=.85
+                    else None)
+        if (far_rows is not None and not lane.inferred
                 and len(x)==len(self.detector.ground.z) and lane.confidence>.9
                 and lane.clearance>.10 and abs(x[0])<.13 and abs(x[-1]-x[0])<.16):
-            bias = bend_preview(self.preview.stripes(frame),x[-1],c.width)
+            bias = bend_preview(far_rows,x[-1],c.width)
             # Intervene only if near pursuit is pulling away from the
             # upcoming bend. Never add lock to an established turn.
             if bias*turn>=0 or abs(q[0])>.09:
@@ -717,6 +997,30 @@ class Pilot:
         else:
             self.preview_bias = (.8*self.preview_bias if not lane.inferred
                                  and turn*self.preview_bias>0 and lane.confidence>.8 else 0.)
+        # Physical paper course only. Far evidence can add anticipation
+        # while near tracking remains verified. Never arm or continue on
+        # an unverified lane just because an earlier bend was visible.
+        corner_active = (c.bend_approach and self.preview is not None and frame is not None)
+        if corner_active:
+            cue = witnessed_corner(far_rows,lane,c.width) if far_rows is not None else None
+            if cue is not None and abs(cue)>.08:
+                self.corner_seen = now
+                if cue*self.corner_bias<0:
+                    self.corner_bias = 0.
+                self.corner_bias += .35*(cue-self.corner_bias)
+            elif cue is not None:
+                self.corner_bias *= .88
+            elif self.corner_seen is None or now-self.corner_seen>.55:
+                self.corner_bias *= .72
+            if turn*self.corner_bias<0 and abs(turn)>.12:
+                self.corner_bias = 0.
+                self.corner_seen = None
+            if abs(self.corner_bias)<.015:
+                self.corner_bias = 0.
+        else:
+            self.corner_bias = 0.
+        corner_lead = (14*self.corner_bias if corner_active and not lane.inferred
+                       and lane.confidence>=.78 and lane.clearance>.10 else 0.)
         lead = 0.
         if self.drift_weights is not None and c.algorithm=='pursuit':
             lead = drift_lead(lane,turn,self.drift_weights)
@@ -727,7 +1031,7 @@ class Pilot:
         if demand*turn>0 and lane.clearance>.16 and abs(lane.error)<.11:
             # Bound the combined correction even with drift compensation.
             lead = float(np.clip(lead+3*demand,-4,4))
-        delta = c.trim+50*gain*turn+12*self.preview_bias+lead+50-prev.wheel
+        delta = c.trim+50*gain*turn+12*self.preview_bias+lead+corner_lead+50-prev.wheel
         if c.protect_borders and c.algorithm=='pursuit':
             requested = float(np.clip(prev.wheel+delta,0,100))
             protected = protect_turn(lane,requested,c)
@@ -743,6 +1047,11 @@ class Pilot:
             steering_load = max(abs(cmd.wheel-center)/travel,abs(demand))
         load = max(risk,steering_load,1-lane.clearance/(c.width/2-c.body_radius),
                    1-lane.confidence, min(1.,(age+c.radio_delay)/c.timeout))
+        if corner_active:
+            # Approach the minimum validated motor command before the
+            # curve; a partially visible/inferred corridor is never fast.
+            load = max(load, min(1.,1.8*abs(self.corner_bias)),
+                       .90 if lane.inferred or len(p)<17 else 0.)
         desired = c.top-(c.top-c.corner)*min(1.,load)
         cmd.speed = float(np.clip(desired,prev.speed-c.braking*dt,prev.speed+c.acceleration*dt))
         return cmd
