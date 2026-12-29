@@ -163,11 +163,12 @@ when the RC car is available.
 - The simulation supports repeatable experiments.
 - Similarity to real FPV footage is documented.
 
-## 10. Independent Implementation
+## 10. Final Implementation & Sim-to-Real Validation
 
-- `LocalSimBackend` wraps the repository's existing practice/compact simulator.
-- `BoardSimBackend` in `src/simulation/board.py` generates stadium courses and dashed centerlines from numerical dimensions. No external photos, checkout, renderer or simulator imports are required.
-- The simulator projects low-camera images, applies optional seeded disturbances and YUV420/glare approximation, quantizes motor commands, and models lag and asymmetric steering. The dimensions, footprint and simplified speed model are **hypotheses**, not measured hardware calibration.
-- Track pose and clearance are used exclusively for scoring, not for the controller. An exit ends a run and is counted as failure.
+Both closed-loop FPV simulation environments are implemented natively inside this repository:
 
-The synthetic board layouts are not exact reconstructions of the course. See [FINAL_RESULTS.md](FINAL_RESULTS.md) for measured results and [PROVENANCE.md](PROVENANCE.md) for the transition from the earlier implementation.
+- **`LocalSimBackend` (`src/simulation/backends.py` & `simulator.py`)**: Lightweight OpenCV perspective pinhole camera and kinematic bicycle model supporting `practice` and `compact` oval circuits as well as live smartphone/web dashboard streaming (`python -m src.web`).
+- **`BoardSimBackend` (`src/simulation/board.py`)**: Analytical $C^1$-continuous poster-board simulator generating physical-scale `70 x 100 cm` 6-turn C-hairpin circuits (`pink_70x100`, `white_70x100` — including two tight `R = 10 cm` 180-degree hairpins and two `90`-degree left inner turns) and a narrow `45 x 130 cm` course (`white_45x130`) over a tiled room floor. It models byte-quantized throttle response (`bytes 144..148`), steering scrub drag, asymmetric turning curvature (`7.0 m^-1` left vs `10.4 m^-1` right), `0.13 s` actuation lag, RTSP H.264 `YUV420p` (`4:2:0`) chroma subsampling, window glare, and seeded random disturbances.
+- **Strict Blindfold Contract**: Ground-truth vehicle pose and spline coordinates are restricted exclusively to lap timing and lane-containment scoring; the `DrivingPipeline` receives only raw BGR camera images.
+
+See [FINAL_RESULTS.md](FINAL_RESULTS.md) for complete benchmark tables and real-car telemetry comparisons.

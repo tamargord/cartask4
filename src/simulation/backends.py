@@ -1,4 +1,4 @@
-"""CarBackend implementations for recorded videos, local sim, and external board sim."""
+"""CarBackend implementations for recorded videos and built-in local tracks."""
 
 from __future__ import annotations
 

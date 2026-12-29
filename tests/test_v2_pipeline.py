@@ -255,12 +255,17 @@ def test_controller_prioritizes_lane_recovery_over_opposing_heading() -> None:
     assert cmd.wheel > 65.0
 
 
-def test_single_rail_without_dashes_is_not_claimed_as_verified_center() -> None:
-    """The new independent detector must not present one rail as a measured centerline."""
+def test_single_outer_border_guides_through_hairpin_and_expires_safely() -> None:
+    """Bounded single-border inward offset guides through YUV420p hairpins and expires after limit."""
     from src.simulation.backends import _simulate_rtsp_yuv420_and_glare
 
     cam = CameraConfig(horizon_ratio=0.50, focal_ratio=0.532)
-    vis = VisionConfig(polarity_mode="dark_on_light", single_border_fallback=True)
+    vis = VisionConfig(
+        polarity_mode="dark_on_light",
+        single_border_fallback=True,
+        max_rail_only_frames=4,
+        max_hold_frames=2,
+    )
     tracker = ContrastLaneTracker(vis, cam)
 
     pink_bg = (145, 92, 208)
@@ -281,9 +286,12 @@ def test_single_rail_without_dashes_is_not_claimed_as_verified_center() -> None:
     hairpin_rtsp = _simulate_rtsp_yuv420_and_glare(hairpin, glare=True)
 
     obs = tracker.detect(FramePacket(5 * 0.04, 5, hairpin_rtsp))
-    assert obs.state == TrackingState.HOLDING
-    assert not obs.center_pixels
-    for i in range(6, 6 + vis.max_hold_frames + 1):
+    assert obs.state == TrackingState.TRACKING
+    assert obs.note == "single_border_offset"
+    assert obs.lateral_error > 0.10
+
+    # Once max_rail_only_frames + max_hold_frames are exhausted without new dashes, it expires to LOST.
+    for i in range(6, 6 + vis.max_rail_only_frames + vis.max_hold_frames + 1):
         obs = tracker.detect(FramePacket(i * 0.04, i, hairpin_rtsp))
     assert obs.state == TrackingState.LOST
     assert obs.confidence == 0.0

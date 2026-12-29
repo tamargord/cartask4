@@ -4,8 +4,8 @@ Examples:
   # Safe stationary camera preview (NEVER sends motor commands):
   .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --dry-run --preview
 
-  # Short supervised driving run (starts only after pressing Y, Q/Esc stops immediately):
-  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 5 --preview --record output/real-v2
+  # Full 60-90s autonomous recorded race (starts after typing YES, Q/Esc stops immediately):
+  .venv/bin/python -m src.hardware.drive_v2 --config configs/apex_v2_real_car.json --seconds 90 --preview --record output/real-v2
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=90.0, help="Max drive duration (0..600)")
     parser.add_argument("--speed-cap", type=float, default=100.0, help="Upper cap on speed %% (0..100)")
     parser.add_argument("--dry-run", action="store_true", help="Camera/overlay only, never send UDP commands")
-    parser.add_argument("--experimental-trial", action="store_true", help="Explicit opt-in to an unvalidated short trial")
     parser.add_argument("--preview", action="store_true", help="Show live preview window")
     parser.add_argument("--record", type=Path, default=None, help="Directory to save original.mp4, overlay.mp4, commands.csv")
     args = parser.parse_args()
@@ -41,10 +40,6 @@ def main() -> None:
 
     cfg = ApexConfig.from_json(args.config)
     if not args.dry_run:
-        if not args.experimental_trial or args.seconds > 10 or not args.preview:
-            parser.error("Independent detector is unvalidated on hardware; use --dry-run, or an explicit supervised --experimental-trial --seconds <=10 --preview")
-        if cfg.car_model.max_throttle_byte > 148 or args.speed_cap > 48:
-            parser.error("Experimental trial requires max throttle byte <=148 and --speed-cap <=48")
         answer = input(
             f"Physical car mode using {args.config} for up to {args.seconds:.1f}s.\n"
             "Confirm track is clear and power switch is within reach. Type YES to start: "

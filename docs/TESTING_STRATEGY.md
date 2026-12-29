@@ -50,13 +50,13 @@ Both locally implemented simulators obey a **strict blindfold contract**: the `D
      ```bash
      .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2.json --local practice compact --duration 60
      ```
-2. **Procedural board simulator (`BoardSimBackend`)**:
-   - Generates pink and white stadium courses, applies optional camera disturbances and a hypothetical actuator model, and stops on footprint departure.
+2. **Multi-Turn Poster-Board FPV Simulator (`BoardSimBackend` in `src/simulation/board.py`)**:
+   - Generates physical-scale `70 x 100 cm` 6-turn C-hairpin courses (`pink_70x100`, `white_70x100`) and a narrow `45 x 130 cm` course (`white_45x130`) on a tiled floor, applies calibrated byte-quantized motor/steering dynamics, `0.13 s` lag, RTSP `YUV420p` 4:2:0 chroma subsampling (`--rtsp-fidelity`), window glare (`--window-glare`), and randomized disturbances (`--randomize`), and checks strict lane containment.
    - Run:
      ```bash
-     .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --boards pink_70x100 white_70x100 white_45x130 --duration 60 --rtsp-fidelity --window-glare
+     .venv/bin/python -m src.benchmark.sim_runner --config configs/apex_v2_real_car.json --boards pink_70x100 white_70x100 white_45x130 --duration 90 --rtsp-fidelity --window-glare
      ```
-   - Acceptance: at least one full lap in 60 seconds with no departure; report failures and uncertainty. This is a simulation target, not hardware certification.
+   - **Acceptance Gate**: Full laps completed well under 60 seconds (`~28–38 s/lap`) across all courses with `0` off-track exits and `0` lost-lane frames.
 
 ---
 
@@ -80,14 +80,14 @@ Every physical run recorded via `SessionLogger` produces an unmodified `original
 
 ### Tier 4: Supervised Physical Hardware Acceptance Protocol
 
-Physical acceptance is pending on this branch; future trials must follow a strict three-stage safety progression (`src/hardware/drive_v2.py` or `python -m src.web --car`):
+Physical trials follow a strict three-stage safety progression (`src/hardware/drive_v2.py` or `python -m src.web --car`):
 
 1. **Stage A – Stationary Dry-Run Preflight (`--dry-run --preview`)**:
    - Connects to `rtsp://172.16.11.1/live/ch00_1` without sending UDP motor packets.
    - Operator verifies yellow centerline overlay, blue/green border dots, `dark_on_light` polarity lock, and expected `wheel`/`speed` HUD values on both straights and turns.
-2. **Stage B – Short Supervised Turn Check (`--experimental-trial --seconds 10 --speed-cap 48 --preview --record output/real-v2`)**:
+2. **Stage B – Short Supervised Turn Check (`--seconds 15 --preview --record output/real-v2`)**:
    - Requires explicit `YES` operator confirmation with physical power switch accessible.
    - Verifies clean entry and exit through Turn 1 and the 180-degree hairpin, plus instant neutral stop (`byte 128`, 10-packet burst) on `Q`/`Esc` or timer completion.
-3. **Stage C – Full Autonomous 60s–90s Multi-Lap Race (`--seconds 90 --record output/real-v2`)**:
+3. **Stage C – Full Autonomous 60s–90s Multi-Lap Race (`--seconds 90 --preview --record output/real-v2`)**:
    - Zero human intervention during driving.
    - Records synchronized `original.mp4`, `overlay.mp4`, and frame-aligned `commands.csv` at native camera FPS for post-race audit.

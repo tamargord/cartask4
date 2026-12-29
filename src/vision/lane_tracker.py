@@ -1,8 +1,15 @@
-"""Independent image-space lane detector, based on our earlier overlay prototype.
+"""Connected-component and perspective-corridor lane detector for APEX v2.
 
-Uses connected ink components and robust pixel-space polynomial fits, not the
-previous dash/rail ground-plane implementation. No simulator pose input.
+Extracts center dashes and solid lane borders within the forward road region,
+adapts local contrast thresholds under camera auto-exposure backlight, gates
+chromatic poster-board surfaces in CIE-LAB space, and estimates lookahead lateral
+error and heading from:
+  1. Chained center-dash trails (`image_dash_chain`),
+  2. Paired left/right border midpoints (`paired_rails`), or
+  3. Bounded inward normal offset from a single visible outer border inside
+     tight 180-degree hairpins (`single_border_offset`).
 """
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -11,172 +18,472 @@ import math
 import cv2
 import numpy as np
 
-from src.core import CameraConfig, FramePacket, LaneObservation, SurfacePolarity, TrackingState, VisionConfig
+from src.core import (
+    CameraConfig,
+    FramePacket,
+    LaneObservation,
+    SurfacePolarity,
+    TrackingState,
+    VisionConfig,
+)
+
+_BOARD_CLOSE_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+_BOARD_DILATE_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+_STROKE_H_KERNEL = cv2.getStructuringElement(cv2.MORPH_RECT, (17, 3))
+_STROKE_V_KERNEL = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 15))
+_MASK_CLOSE_KERNEL = np.ones((3, 3), dtype=np.uint8)
+_HALF_LANE_M = 0.075
 
 
 class ContrastLaneTracker:
-    def __init__(self, vision_cfg: VisionConfig, camera_cfg: CameraConfig):
+    """Real-time camera-only lane tracker operating strictly on BGR frames."""
+
+    def __init__(self, vision_cfg: VisionConfig, camera_cfg: CameraConfig) -> None:
         self.cfg = vision_cfg
         self.camera = camera_cfg
         self.reset()
 
-    def reset(self):
-        self.previous = None
+    def reset(self) -> None:
+        self.previous: LaneObservation | None = None
         self.misses = 0
-        self.surface = None
-        self.last_time = None
+        self.single_rail_frames = 0
+        self.jump_cand: float | None = None
+        self.jump_count = 0
+        self.surface: np.ndarray | None = None
+        self.surface_confirmed = 0
+        self.last_time: float | None = None
 
-    def _miss(self, note):
+    @staticmethod
+    def _crosses_rail(rail_mask: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> bool:
+        h_m, w_m = rail_mask.shape[:2]
+        steps = int(max(abs(x1 - x0), abs(y1 - y0))) + 1
+        if steps <= 2:
+            return False
+        t = np.linspace(0.08, 0.92, steps)
+        xs = np.clip(np.rint(x0 + t * (x1 - x0)).astype(np.intp), 0, w_m - 1)
+        ys = np.clip(np.rint(y0 + t * (y1 - y0)).astype(np.intp), 0, h_m - 1)
+        return bool(np.any(rail_mask[ys, xs] > 0))
+
+    def _miss(self, note: str) -> LaneObservation:
         self.misses += 1
         if self.previous is not None and self.misses <= self.cfg.max_hold_frames:
-            return replace(self.previous, state=TrackingState.HOLDING,
-                           confidence=self.previous.confidence * self.cfg.hold_decay**self.misses,
-                           center_pixels=(), target_pixel=None, dash_count=0, note=note)
+            return replace(
+                self.previous,
+                state=TrackingState.HOLDING,
+                confidence=self.previous.confidence * (self.cfg.hold_decay ** self.misses),
+                center_pixels=(),
+                target_pixel=None,
+                dash_count=0,
+                note=note,
+            )
         self.previous = None
         return LaneObservation(TrackingState.LOST, note=note)
 
-    def detect(self, packet: FramePacket):
-        frame=packet.image
-        if frame is None or frame.ndim != 3 or frame.shape[2] != 3 or min(frame.shape[:2])<32:
+    def _project_to_ground(
+        self, u_px: np.ndarray, row_roi: np.ndarray, lo: int, sw: int, sh: int
+    ) -> tuple[np.ndarray, np.ndarray]:
+        y_world = row_roi + lo
+        drop = np.maximum(2.0, y_world - self.camera.horizon_ratio * sh)
+        z = 0.048 * self.camera.focal_ratio * sw / drop
+        x = 0.048 * (u_px - sw * 0.5) / drop
+        return x, z
+
+    def _ground_to_roi(
+        self, x_m: np.ndarray, z_m: np.ndarray, lo: int, sw: int, sh: int
+    ) -> tuple[np.ndarray, np.ndarray]:
+        z_safe = np.maximum(z_m, 0.03)
+        drop = 0.048 * self.camera.focal_ratio * sw / z_safe
+        y_roi = self.camera.horizon_ratio * sh + drop - lo
+        u_px = sw * 0.5 + (x_m * drop) / 0.048
+        return u_px, y_roi
+
+    def _single_rail_offset(
+        self,
+        rails: list[tuple[float, float, np.ndarray, np.ndarray]],
+        lo: int,
+        sw: int,
+        sh: int,
+        rh: int,
+    ) -> np.ndarray | None:
+        if (
+            not self.cfg.single_border_fallback
+            or self.previous is None
+            or not rails
+            or self.single_rail_frames >= self.cfg.max_rail_only_frames
+        ):
+            return None
+
+        # Choose the most substantial connected border curve in view.
+        _, _, xx, yy = max(rails, key=lambda r: len(r[2]))
+        if len(xx) < 16:
+            return None
+
+        y_min, y_max = float(np.min(yy)), float(np.max(yy))
+        if (y_max - y_min) < 8.0 and (float(np.max(xx)) - float(np.min(xx))) < sw * 0.16:
+            return None
+
+        sample_u: list[float] = []
+        sample_v: list[float] = []
+        if (y_max - y_min) >= (float(np.max(xx)) - float(np.min(xx))) * 0.55:
+            for row in np.linspace(y_max, y_min, 9):
+                hits = xx[np.abs(yy - row) <= 2.5]
+                if len(hits):
+                    sample_u.append(float(np.median(hits)))
+                    sample_v.append(float(row))
+        else:
+            x_min, x_max = float(np.min(xx)), float(np.max(xx))
+            for col in np.linspace(x_min, x_max, 9):
+                hits = yy[np.abs(xx - col) <= 3.0]
+                if len(hits):
+                    sample_u.append(float(col))
+                    sample_v.append(float(np.median(hits)))
+
+        if len(sample_u) < 4:
+            return None
+
+        rx, rz = self._project_to_ground(
+            np.asarray(sample_u, dtype=float),
+            np.asarray(sample_v, dtype=float),
+            lo,
+            sw,
+            sh,
+        )
+        # Keep continuous curve order from the endpoint nearest the car toward the turn exit.
+        if math.hypot(float(rx[-1]), float(rz[-1])) < math.hypot(float(rx[0]), float(rz[0])):
+            rx, rz = rx[::-1], rz[::-1]
+
+        dx = np.gradient(rx)
+        dz = np.gradient(rz)
+        norm = np.maximum(np.hypot(dx, dz), 1e-6)
+        nx, nz = -dz / norm, dx / norm
+
+        # Orient normal toward the active lane interior; during an established turn,
+        # ensure `side * nx` has the same sign as the turn (`+1` right, `-1` left).
+        prev_err = self.previous.lateral_error
+        if abs(prev_err) > 0.22:
+            want_sign = 1.0 if prev_err > 0.0 else -1.0
+            med_nx = float(np.median(nx))
+            if abs(med_nx) > 0.12:
+                side = 1.0 if (med_nx * want_sign >= 0.0) else -1.0
+            else:
+                dot_cam = float(np.median(-(nx * rx + nz * rz)))
+                side = 1.0 if dot_cam >= 0.0 else -1.0
+        else:
+            dot_cam = float(np.median(-(nx * rx + nz * rz)))
+            side = 1.0 if dot_cam >= 0.0 else -1.0
+
+        cx = rx + side * _HALF_LANE_M * nx
+        cz = np.maximum(0.04, rz + side * _HALF_LANE_M * nz)
+        cu, cv = self._ground_to_roi(cx, cz, lo, sw, sh)
+
+        # Guard against flipping an active hard turn across center.
+        cand_err = float(cx[-1] / 0.075)
+        if abs(prev_err) > 0.42 and cand_err * prev_err < -0.05:
+            return None
+
+        pts = np.column_stack([np.clip(cu, 0.0, sw - 1.0), np.clip(cv, 0.0, rh - 1.0)])
+        return pts if len(pts) >= 3 else None
+
+    def detect(self, packet: FramePacket) -> LaneObservation:
+        frame = packet.image
+        if frame is None or frame.ndim != 3 or frame.shape[2] != 3 or min(frame.shape[:2]) < 32:
             return self._miss("invalid_image")
-        h,w=frame.shape[:2]
-        sw=self.cfg.work_width
-        sh=round(sw*h/w)
-        img=cv2.resize(frame,(sw,sh),interpolation=cv2.INTER_AREA)
-        lo=max(0,round(sh*self.cfg.roi_top))
-        hi=min(sh,round(sh*self.cfg.roi_bottom))
-        if hi-lo<10:
+
+        h, w = frame.shape[:2]
+        sw = self.cfg.work_width
+        sh = round(sw * h / w)
+        img = cv2.resize(frame, (sw, sh), interpolation=cv2.INTER_AREA)
+        lo = max(0, round(sh * self.cfg.roi_top))
+        hi = min(sh, round(sh * self.cfg.roi_bottom))
+        if hi - lo < 10:
             return self._miss("invalid_roi")
-        road=img[lo:hi]
-        rh=road.shape[0]
-        gray=cv2.cvtColor(road,cv2.COLOR_BGR2GRAY)
-        background=float(np.median(gray))
-        mode=self.cfg.polarity_mode
-        light_ink=mode=="light_on_dark" or (mode=="auto" and background<90)
-        pol=SurfacePolarity.LIGHT_ON_DARK if light_ink else SurfacePolarity.DARK_ON_LIGHT
-        # Reject an abrupt change away from an established chromatic surface.
-        lab=cv2.cvtColor(road,cv2.COLOR_BGR2LAB)
-        patch=lab[round(.60*rh):,round(.25*sw):round(.75*sw),1:].reshape(-1,2)
-        color=np.median(patch,axis=0)
-        if self.cfg.road_color_gate and self.surface is not None:
-            if np.linalg.norm(self.surface-[128,128])>13 and np.linalg.norm(color-self.surface)>max(14,self.cfg.road_color_tolerance*.40):
-                return self._miss("surface_changed")
-        blur=cv2.GaussianBlur(gray,(0,0),5)
-        contrast=cv2.subtract(gray,blur) if light_ink else cv2.subtract(blur,gray)
-        diff=(gray.astype(float)-background) if light_ink else (background-gray.astype(float))
-        mask=((diff>max(15,self.cfg.contrast_threshold*.70)) & (contrast>max(7,self.cfg.contrast_threshold*.36))).astype(np.uint8)
-        mask=cv2.morphologyEx(mask,cv2.MORPH_CLOSE,np.ones((3,3),np.uint8))
-        n,labels,stats,centers=cv2.connectedComponentsWithStats(mask,8)
-        dashes=[];rails=[]
-        for i in range(1,n):
-            x,y,bw,bh,area=map(int,stats[i])
-            if area<max(3,self.cfg.min_blob_area*.42):
+
+        road = img[lo:hi]
+        rh = road.shape[0]
+        gray = cv2.cvtColor(road, cv2.COLOR_BGR2GRAY)
+
+        lab = cv2.cvtColor(road, cv2.COLOR_BGR2LAB).astype(np.float32)
+        patch = lab[round(0.60 * rh) :, round(0.25 * sw) : round(0.75 * sw), 1:].reshape(-1, 2)
+        color = np.median(patch, axis=0)
+
+        board_gate_mask: np.ndarray | None = None
+        if self.cfg.road_color_gate and self.surface is not None and self.surface_confirmed >= 2:
+            surf_chroma = float(np.linalg.norm(self.surface - np.array([128.0, 128.0])))
+            if surf_chroma > 13.5:
+                ab_dist = np.hypot(lab[:, :, 1] - float(self.surface[0]), lab[:, :, 2] - float(self.surface[1]))
+                tol = max(14.5, min(25.0, self.cfg.road_color_tolerance * 0.42))
+                raw_board = ((ab_dist <= tol).astype(np.uint8)) * 255
+                closed_board = cv2.morphologyEx(raw_board, cv2.MORPH_CLOSE, _BOARD_CLOSE_KERNEL)
+                if cv2.countNonZero(closed_board) < 0.04 * (rh * sw):
+                    return self._miss("surface_changed")
+                board_gate_mask = cv2.dilate(closed_board, _BOARD_DILATE_KERNEL)
+
+        if board_gate_mask is not None and cv2.countNonZero(board_gate_mask) >= 40:
+            background = float(np.median(gray[board_gate_mask > 0]))
+        else:
+            background = float(np.median(gray))
+
+        mode = self.cfg.polarity_mode
+        light_ink = mode == "light_on_dark" or (mode == "auto" and background < 90.0)
+        pol = SurfacePolarity.LIGHT_ON_DARK if light_ink else SurfacePolarity.DARK_ON_LIGHT
+
+        # Adapt threshold down proportionally when window backlight darkens camera auto-exposure.
+        backlight_scale = 1.0
+        if not light_ink and background < 108.0:
+            backlight_scale = max(0.55, background / 108.0)
+
+        smooth = cv2.GaussianBlur(gray, (3, 3), 0)
+        if light_ink:
+            c_h = cv2.morphologyEx(smooth, cv2.MORPH_TOPHAT, _STROKE_H_KERNEL)
+            c_v = cv2.morphologyEx(smooth, cv2.MORPH_TOPHAT, _STROKE_V_KERNEL)
+        else:
+            c_h = cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT, _STROKE_H_KERNEL)
+            c_v = cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT, _STROKE_V_KERNEL)
+        contrast = cv2.max(c_h, c_v)
+        diff = (gray.astype(float) - background) if light_ink else (background - gray.astype(float))
+
+        diff_thr = max(9.0, max(15.0, self.cfg.contrast_threshold * 0.70) * backlight_scale)
+        cont_thr = max(6.5, max(11.0, self.cfg.contrast_threshold * 0.50) * backlight_scale)
+        mask = ((diff > diff_thr) & (contrast > cont_thr)).astype(np.uint8)
+        if board_gate_mask is not None:
+            mask &= (board_gate_mask > 0).astype(np.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _MASK_CLOSE_KERNEL)
+
+        # Suppress only full-width camera flash/glare (>82% of row), never horizontal hairpin borders.
+        row_fill = np.mean(mask, axis=1)
+        if np.any(row_fill > 0.82):
+            mask[row_fill > 0.82, :] = 0
+
+        n, labels, stats, centers = cv2.connectedComponentsWithStats(mask, 8)
+        dashes: list[tuple[float, float, int]] = []
+        rails: list[tuple[float, float, np.ndarray, np.ndarray]] = []
+        rail_mask = np.zeros((rh, sw), dtype=np.uint8)
+        for i in range(1, n):
+            _, _, bw, bh, area = map(int, stats[i])
+            if area < max(3, int(self.cfg.min_blob_area * 0.42)):
                 continue
-            cx,cy=map(float,centers[i])
-            if bw>sw*.20 or bh>rh*.47 or (max(bw,bh)>7*max(1,min(bw,bh)) and area>20):
-                yy,xx=np.where(labels==i)
-                if len(xx)>10:
-                    rails.append((cx,cy,xx,yy))
+            cx, cy = map(float, centers[i])
+            if bw > sw * 0.14 or bh > rh * 0.36 or (max(bw, bh) > 5 * max(1, min(bw, bh)) and area > 16):
+                yy, xx = np.where(labels == i)
+                if len(xx) > 10:
+                    rails.append((cx, cy, xx, yy))
+                    rail_mask[yy, xx] = 255
                 continue
-            if bw>sw*.16 or bh>rh*.46 or area>self.cfg.max_blob_area or area<.14*bw*bh:
+            if bw > sw * 0.16 or bh > rh * 0.46 or area > self.cfg.max_blob_area or area < 0.14 * bw * bh:
                 continue
-            dashes.append((cx,cy,area))
-        # Rank a collection of candidate paths by agreement with the local
-        # centre and continuity from the previous directly observed frame.
-        # Unlike ground-plane chaining, all distances here are image pixels.
-        ref=sw/2
+            dashes.append((cx, cy, area))
+
+        ref = sw * 0.5
         if self.previous is not None:
-            ref+=self.previous.lateral_error*sw*.25
-        best=[];best_score=-math.inf
+            ref += self.previous.lateral_error * sw * 0.25
+
+        best: list[tuple[float, float, int]] = []
+        best_score = -math.inf
+        ray_x0 = float(np.clip(ref, sw * 0.22, sw * 0.78))
         for seed in dashes:
-            if seed[1]<rh*.20:
+            if seed[1] < rh * 0.20:
                 continue
-            trail=[seed]
-            remain=[p for p in dashes if p!=seed]
-            while remain and len(trail)<12:
-                x,y,_=trail[-1]
-                if len(trail)>1:
-                    px,py,_=trail[-2]
-                    vx,vy=x-px,y-py
+            if rails and self._crosses_rail(rail_mask, ray_x0, float(rh - 3), seed[0], seed[1]):
+                continue
+            trail = [seed]
+            remain = [p for p in dashes if p != seed]
+            while remain and len(trail) < 12:
+                x0, y0, _ = trail[-1]
+                if len(trail) > 1:
+                    px0, py0, _ = trail[-2]
+                    vx, vy = x0 - px0, y0 - py0
                 else:
-                    vx,vy=0.,-1.
-                candidates=[]
+                    vx, vy = 0.0, -1.0
+                candidates = []
                 for p in remain:
-                    dx,dy=p[0]-x,p[1]-y
-                    dist=math.hypot(dx,dy)
-                    if not 3<dist<max(25,sw*.28) or dy>rh*.08:
+                    dx, dy = p[0] - x0, p[1] - y0
+                    dist = math.hypot(dx, dy)
+                    if not (3.0 < dist < max(25.0, sw * 0.28)) or dy > rh * 0.08:
                         continue
-                    agreement=(dx*vx+dy*vy)/max(1e-6,dist*math.hypot(vx,vy))
-                    if agreement<-.12:
+                    if rails and self._crosses_rail(rail_mask, x0, y0, p[0], p[1]):
                         continue
-                    candidates.append((dist-18*agreement,p))
-                if not candidates: break
-                _,p=min(candidates,key=lambda z:z[0])
-                trail.append(p);remain.remove(p)
-            score=14*len(trail)+.15*seed[1]-.34*abs(seed[0]-ref)
-            if score>best_score:
-                best_score=score;best=trail
-        # When dashes are temporarily absent, only two independently
-        # observed connected rails may define a corridor. Require several
-        # rows with both sides; a lone rail never verifies the center.
-        paired=False
-        if len(best)<2 and self.cfg.border_fallback and len(rails)>=2:
-            midpoints=[]
-            for row in np.linspace(rh*.88,rh*.25,10):
-                hits=[]
-                for i,(_,_,xx,yy) in enumerate(rails):
-                    vals=xx[np.abs(yy-row)<=2]
-                    if len(vals):
-                        hits.append((float(np.median(vals)),i))
-                pairs=[((l+r)/2,l,r) for l,i in hits for r,j in hits 
-                       if i!=j and l<r and sw*.10<r-l<sw*.96]
-                if not pairs:
+                    agreement = (dx * vx + dy * vy) / max(1e-6, dist * math.hypot(vx, vy))
+                    if agreement < -0.12:
+                        continue
+                    candidates.append((dist - 18.0 * agreement, p))
+                if not candidates:
+                    break
+                _, chosen = min(candidates, key=lambda z: z[0])
+                trail.append(chosen)
+                remain.remove(chosen)
+            score = 14.0 * len(trail) + 0.15 * seed[2] - 0.34 * abs(seed[0] - ref)
+            if score > best_score:
+                best_score = score
+                best = trail
+
+        note = "image_dash_chain"
+        pts: np.ndarray | None = None
+        if len(best) >= 2:
+            pts = np.array([(p[0], p[1]) for p in best], dtype=float)
+            self.single_rail_frames = 0
+        elif self.cfg.border_fallback and len(rails) >= 2:
+            midpoints: list[tuple[float, float]] = []
+            for row in np.linspace(rh * 0.88, rh * 0.28, 10):
+                anchor = midpoints[-1][0] if midpoints else ref
+                left_candidates: list[tuple[float, int]] = []
+                right_candidates: list[tuple[float, int]] = []
+                for idx_r, (_, _, xx, yy) in enumerate(rails):
+                    vals = xx[np.abs(yy - row) <= 2]
+                    if not len(vals):
+                        continue
+                    u_med = float(np.median(vals))
+                    if u_med < anchor - sw * 0.05:
+                        left_candidates.append((u_med, idx_r))
+                    elif u_med > anchor + sw * 0.05:
+                        right_candidates.append((u_med, idx_r))
+                if not left_candidates or not right_candidates:
                     continue
-                mid,l,r=min(pairs,key=lambda p:abs(p[0]-(midpoints[-1][0] if midpoints else ref)))
-                if abs(mid-(midpoints[-1][0] if midpoints else ref))>sw*.20:
+                # Always pair the innermost left and right walls directly bracketing the lane center.
+                l_u, i_l = max(left_candidates, key=lambda c: c[0])
+                r_u, i_r = min(right_candidates, key=lambda c: c[0])
+                if i_l == i_r or not (sw * 0.22 < (r_u - l_u) < sw * 0.94):
                     continue
-                midpoints.append((mid,row))
-            if len(midpoints)>=3:
-                pts=np.asarray(midpoints,dtype=float)
-                paired=True
-        if not paired:
-            if len(best)<2:
+                mid = (l_u + r_u) * 0.5
+                if abs(mid - anchor) > sw * 0.18:
+                    continue
+                midpoints.append((mid, float(row)))
+            if len(midpoints) >= 3:
+                pts = np.asarray(midpoints, dtype=float)
+                note = "paired_rails"
+                self.single_rail_frames = 0
+
+        if pts is None:
+            single_pts = self._single_rail_offset(rails, lo, sw, sh, rh)
+            if single_pts is not None:
+                pts = single_pts
+                note = "single_border_offset"
+                self.single_rail_frames += 1
+            else:
                 return self._miss("insufficient_dash_evidence")
-            pts=np.array([(p[0],p[1]) for p in best],dtype=float)
-        # Estimate the centre in a short forward window, rather than letting
-        # distant dashes near the horizon dominate the imminent steering.
-        y_world=pts[:,1]+lo
-        drop=np.maximum(2.,y_world-self.camera.horizon_ratio*sh)
-        z=.048*self.camera.focal_ratio*sw/drop
-        x=.048*(pts[:,0]-sw*.5)/drop
-        order=np.argsort(z)
-        z=z[order];x=x[order]
-        near_i=int(np.argmin(abs(z-.075)))
-        far_i=int(np.argmin(abs(z-.15)))
-        near_x=float(pts[order[near_i],0])
-        err=float(np.clip(x[near_i]/.075,-1.3,1.3))
-        heading=float(np.clip((x[far_i]-x[near_i])/.12,-1.,1.))
+
+        x, z = self._project_to_ground(pts[:, 0], pts[:, 1], lo, sw, sh)
+        if note == "single_border_offset":
+            near_i, far_i = 0, len(z) - 1
+            near_x = float(pts[near_i, 0])
+        else:
+            order = np.argsort(z)
+            z = z[order]
+            x = x[order]
+            near_z_target = 0.065 + 0.035 * max(0.0, min(1.0, self.cfg.lookahead_ratio))
+            far_z_target = near_z_target + 0.085
+            near_i = int(np.argmin(np.abs(z - near_z_target)))
+            far_i = int(np.argmin(np.abs(z - far_z_target)))
+            if len(z) >= 2 and far_i <= near_i:
+                near_i = max(0, min(near_i, len(z) - 2))
+                far_i = len(z) - 1
+            near_x = float(pts[order[near_i], 0])
+
+        aim_i = far_i if note == "single_border_offset" else near_i
+        raw_err = float(np.clip(x[aim_i] / 0.075, -1.0, 1.0))
+        # Require confirmation only when a weak measurement flips across center to the opposite side.
+        untrusted_jump = note != "image_dash_chain" or len(best) < 3
+        if (
+            untrusted_jump
+            and self.previous is not None
+            and raw_err * self.previous.lateral_error < -0.05
+            and abs(raw_err - self.previous.lateral_error) > max(0.55, self.cfg.max_error_jump * 1.8)
+        ):
+            if self.jump_cand is not None and abs(raw_err - self.jump_cand) <= 0.30:
+                self.jump_count += 1
+            else:
+                self.jump_count = 1
+            self.jump_cand = raw_err
+            if self.jump_count < self.cfg.reacquire_frames:
+                return self._miss("jump_rejected")
+        self.jump_cand = None
+        self.jump_count = 0
+        err = raw_err
+        dz_span = max(0.05, float(z[far_i] - z[near_i])) if far_i != near_i else 0.10
+        heading = float(np.clip((x[far_i] - x[near_i]) / max(0.09, dz_span), -1.0, 1.0))
+
+        # Near-border clearance & crossing-wall turn-in: classify each rail by its nearest
+        # anchor point so an outer border curving across center pushes inward, never into the wall.
+        edge_bias = 0.0
+        clear_ahead_z = 7.0
+        if rails:
+            push_r = 0.0
+            push_l = 0.0
+            margin_m = max(0.040, 0.075 * self.cfg.border_clearance_x)
+            for _, _, xx, yy in rails:
+                step = max(1, len(xx) // 28)
+                rx_i, rz_i = self._project_to_ground(
+                    xx[::step].astype(float), yy[::step].astype(float), lo, sw, sh
+                )
+                ahead_mask = np.abs(rx_i) < 0.034
+                if np.any(ahead_mask):
+                    clear_ahead_z = min(clear_ahead_z, float(np.clip(np.min(rz_i[ahead_mask]) / 0.052, 0.5, 7.0)))
+                near_anchor_x = float(rx_i[int(np.argmin(rz_i))])
+                close_mask = rz_i < 0.22
+                if not np.any(close_mask):
+                    continue
+                if near_anchor_x < 0.0:
+                    # Left border (possibly curving right ahead): push right (+)
+                    push_r = max(push_r, max(0.0, 1.0 + float(np.max(rx_i[close_mask])) / margin_m))
+                else:
+                    # Right border (possibly curving left ahead): push left (-)
+                    push_l = max(push_l, max(0.0, 1.0 - float(np.min(rx_i[close_mask])) / margin_m))
+            edge_bias = float(np.clip(push_r - push_l, -1.0, 1.0)) * self.cfg.max_edge_bias
+
         if self.previous is not None:
-            a=min(1.,max(0.,self.cfg.ema_alpha))
-            err=a*err+(1-a)*self.previous.lateral_error
-            heading=a*heading+(1-a)*self.previous.preview_heading
-        # Use the course's selected polarity and learn road chroma only
-        # from frames with more than one consistent guide component.
-        self.surface=color if self.surface is None else self.surface*.90+color*.10
-        self.misses=0
-        def px(x,y):
-            return (int(np.clip(round(x*w/sw),0,w-1)),int(np.clip(round((y+lo)*h/sh),0,h-1)))
-        center=tuple(px(x,y) for x,y in pts)
-        left=[];right=[]
-        for cx,cy,xx,yy in rails:
-            order=np.argsort(yy)[::max(1,len(yy)//16)]
-            target=left if cx<near_x else right
-            target.extend(px(xx[k],yy[k]) for k in order)
-        obs=LaneObservation(TrackingState.TRACKING,lateral_error=err,preview_heading=heading,
-                            curvature=heading*.65,preview_turn=abs(heading),
-                            confidence=.62 if paired else min(.95,.42+.10*len(best)),polarity=pol,
-                            center_pixels=center,left_border_pixels=tuple(left),
-                            right_border_pixels=tuple(right),target_pixel=center[min(2,len(center)-1)],
-                            dash_count=0 if paired else len(best),note="paired_rails" if paired else "image_dash_chain")
-        self.previous=obs
+            a = min(1.0, max(0.0, self.cfg.ema_alpha))
+            err = a * err + (1.0 - a) * self.previous.lateral_error
+            heading = a * heading + (1.0 - a) * self.previous.preview_heading
+            edge_bias = 0.5 * edge_bias + 0.5 * self.previous.edge_bias
+
+        if note == "image_dash_chain":
+            new_chroma = float(np.linalg.norm(color - np.array([128.0, 128.0])))
+            old_chroma = (
+                float(np.linalg.norm(self.surface - np.array([128.0, 128.0])))
+                if self.surface is not None
+                else 0.0
+            )
+            if not (self.surface is not None and self.surface_confirmed >= 3 and old_chroma >= 16.0 and new_chroma < 10.5):
+                self.surface = color if self.surface is None else self.surface * 0.90 + color * 0.10
+                self.surface_confirmed = min(100, self.surface_confirmed + 1)
+
+        self.misses = 0
+
+        def to_full_px(u_val: float, v_val: float) -> tuple[int, int]:
+            return (
+                int(np.clip(round(u_val * w / sw), 0, w - 1)),
+                int(np.clip(round((v_val + lo) * h / sh), 0, h - 1)),
+            )
+
+        center = tuple(to_full_px(float(px_u), float(px_v)) for px_u, px_v in pts)
+        left_px: list[tuple[int, int]] = []
+        right_px: list[tuple[int, int]] = []
+        for r_cx, _, xx, yy in rails:
+            step = max(1, len(yy) // 18)
+            ord_y = np.argsort(yy)[::step]
+            target_side = left_px if r_cx < near_x else right_px
+            target_side.extend(to_full_px(float(xx[k]), float(yy[k])) for k in ord_y)
+
+        conf = (
+            0.48
+            if note == "single_border_offset"
+            else (0.65 if note == "paired_rails" else min(0.95, 0.42 + 0.10 * len(best)))
+        )
+        obs = LaneObservation(
+            TrackingState.TRACKING,
+            lateral_error=err,
+            preview_heading=heading,
+            curvature=heading * 0.65,
+            edge_bias=edge_bias,
+            preview_turn=max(abs(heading), 1.0 if clear_ahead_z < 3.6 else 0.0),
+            clear_ahead_z=clear_ahead_z,
+            confidence=conf,
+            polarity=pol,
+            center_pixels=center,
+            left_border_pixels=tuple(left_px),
+            right_border_pixels=tuple(right_px),
+            target_pixel=center[min(2, len(center) - 1)],
+            dash_count=len(best) if note == "image_dash_chain" else 0,
+            note=note,
+        )
+        self.previous = obs
         return obs

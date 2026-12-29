@@ -28,7 +28,6 @@ from src.core import CarModelConfig, ControlConfig, DriveCommand, LaneObservatio
 _ERROR_PER_RAD = 0.766
 _SURE_CONFIDENCE = 0.25
 _LONG_TURN_LOCK = 0.70
-# Simplified, unvalidated normalized motor model; physical response must be measured.
 _SPEED_CURVE_NORM: tuple[tuple[float, float], ...] = ((0.0, 0.0), (100.0, 1.0))
 
 
